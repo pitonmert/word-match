@@ -1,0 +1,386 @@
+import XCTest
+
+final class StudyFlowTests: XCTestCase {
+    @MainActor
+    func testTopicResultsAndContinuationToReview() async throws {
+        let app = try await signIn(scenario: "study")
+        tap("Başla", in: app)
+        XCTAssertTrue(app.staticTexts["cat"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["study.results.Correct"].exists)
+        XCTAssertFalse(app.buttons["Şimdi yazamam"].exists)
+        let reveal = app.buttons["Cevabı göster"]
+        XCTAssertTrue(reveal.isHittable)
+        let margin = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: 36, dy: reveal.frame.midY))
+        XCTAssertLessThan(margin.screenPoint.x, reveal.frame.minX)
+        margin.tap()
+        XCTAssertTrue(app.buttons["study.option.0"].isHittable)
+
+        app.buttons["study.option.0"].doubleTap()
+        let correctOption = app.descendants(matching: .any)["study.optionResult.0"]
+        XCTAssertTrue(correctOption.waitForExistence(timeout: 8))
+        XCTAssertEqual(correctOption.value as? String, "Doğru")
+        tap("Sonraki soru", in: app)
+        let writtenAnswer = app.textFields["study.writtenAnswer"]
+        XCTAssertTrue(writtenAnswer.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        app.typeText("draft")
+        XCTAssertTrue(app.buttons["Cevabı gönder"].isHittable)
+        XCTAssertTrue(app.buttons["Şimdi yazamam"].exists)
+        capture("written", in: app)
+        XCTAssertTrue(reveal.isHittable)
+        reveal.tap()
+        let revealed = app.staticTexts["Doğru cevap: explain"]
+        XCTAssertTrue(revealed.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Şimdi yazamam"].exists)
+        XCTAssertEqual(revealed.value as? String, "Bilmiyorum")
+        capture("revealed", in: app)
+        tap("Sonuçları gör", in: app)
+
+        XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["study.results.Review"].value as? String, "1 cevap")
+        tap("study.results.Review", in: app)
+        XCTAssertTrue(app.navigationBars["Bilmiyorum"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "explain")).firstMatch.exists)
+        tap("Kapat", in: app)
+
+        tap("Devam et", in: app)
+        XCTAssertTrue(app.images["study.reinforcement"].waitForExistence(timeout: 8))
+        let field = app.textFields["study.writtenAnswer"]
+        field.tap()
+        field.typeText("explain")
+        tap("Cevabı gönder", in: app)
+        tap("Sonuçları gör", in: app)
+        XCTAssertTrue(app.buttons["study.results.Correct"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "1 cevap")
+        tap("Ana ekrana dön", in: app)
+        XCTAssertTrue(app.buttons["Hesap"].waitForExistence(timeout: 8))
+        let state = try await counts()
+        XCTAssertEqual(state.answers, 3)
+        XCTAssertEqual(state.releases, 1)
+    }
+
+    @MainActor
+    func testKeyboardStaysOpenBetweenWrittenQuestions() async throws {
+        let app = try await signIn(scenario: "consecutive-writing")
+        tap("Başla", in: app)
+        let field = app.textFields["study.writtenAnswer"]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(app.buttons["Cevabı göster"].frame.height, 44)
+        XCTAssertGreaterThanOrEqual(app.buttons["Şimdi yazamam"].frame.height, 44)
+        app.typeText("cat")
+        tap("Cevabı gönder", in: app)
+        XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 8))
+        XCTAssertTrue(keyboard.exists)
+
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.staticTexts["köpek"].waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertFalse(app.buttons["Cevabı gönder"].isEnabled)
+        app.typeText("dog\n")
+        XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 8))
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.staticTexts["kuş"].waitForExistence(timeout: 5))
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText("bird")
+        XCTAssertEqual(field.value as? String, "bird")
+        tap("Cevabı gönder", in: app)
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.buttons["study.option.0"].waitForExistence(timeout: 8))
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        let state = try await counts()
+        XCTAssertEqual(state.answers, 3)
+    }
+
+    @MainActor
+    func testFailedReadPreservesDraftAndLostAnswerDoesNotSubmitTwice() async throws {
+        let app = try await signIn(scenario: "retry")
+        tap("Başla", in: app)
+        let field = app.textFields["study.writtenAnswer"]
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("example")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+            .withOffset(CGVector(dx: -10, dy: 0))
+            .tap()
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(field.value as? String, "example")
+        XCTAssertFalse(app.alerts["Yazma soruları ertelensin mi?"].exists)
+
+        field.tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        tap("Cevabı gönder", in: app)
+        XCTAssertTrue(app.buttons["Yeniden dene"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Cevabı gönder"].isEnabled)
+        tap("Yeniden dene", in: app)
+
+        XCTAssertEqual(field.value as? String, "example")
+        capture("after-retry", in: app)
+        tap("Cevabı gönder", in: app)
+        XCTAssertTrue(app.staticTexts["Doğru cevap: explain"].waitForExistence(timeout: 8))
+        tap("Sonuçları gör", in: app)
+        XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["study.results.Wrong"].value as? String, "1 cevap")
+        let state = try await counts()
+        XCTAssertEqual(state.answers, 2)
+    }
+
+    @MainActor
+    func testRelaunchShowsHomeBeforeResumingActiveWorkOrPendingResults() async throws {
+        let app = try await signIn(scenario: "restore")
+        tap("Başla", in: app)
+        XCTAssertTrue(app.staticTexts["cat"].waitForExistence(timeout: 8))
+        tap("Kapat", in: app)
+        XCTAssertTrue(app.buttons["Devam et"].waitForExistence(timeout: 8))
+
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Devam et"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["study.option.0"].exists)
+        tap("Devam et", in: app)
+        XCTAssertTrue(app.staticTexts["cat"].waitForExistence(timeout: 8))
+        tap("Cevabı göster", in: app)
+        let shown = app.descendants(matching: .any)["study.optionResult.0"]
+        XCTAssertTrue(shown.waitForExistence(timeout: 8))
+        XCTAssertEqual(shown.value as? String, "Bilmiyorum")
+        XCTAssertTrue(app.buttons["Sonuçları gör"].waitForExistence(timeout: 8))
+
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Sonuçları gör"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Hayvanlar"].exists)
+        XCTAssertFalse(app.staticTexts["Renkler"].exists)
+        XCTAssertFalse(app.buttons["study.results.Review"].exists)
+        tap("Sonuçları gör", in: app)
+        XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
+        tap("Ana ekrana dön", in: app)
+        tap("Tekrarı başlat", in: app)
+        XCTAssertTrue(app.images["study.reinforcement"].waitForExistence(timeout: 8))
+        let state = try await counts()
+        XCTAssertEqual(state.releases, 1)
+    }
+
+    @MainActor
+    func testOfflineResultsCanBeReadAndClosed() async throws {
+        let app = try await signIn(scenario: "offline-results")
+        tap("Başla", in: app)
+        tap("study.option.0", in: app)
+        tap("Sonuçları gör", in: app)
+        tap("Ana ekrana dön", in: app)
+        XCTAssertTrue(app.buttons["Yeniden dene"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Devam et"].isEnabled)
+        tap("study.results.Correct", in: app)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "kedi")).firstMatch.exists)
+        tap("Kapat", in: app)
+        tap("Ana ekrana dön", in: app)
+        XCTAssertTrue(app.buttons["Hesap"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["study.results.Correct"].exists)
+
+        _ = try await fixture("reconnect", method: "POST")
+        tap("Yeniden dene", in: app)
+        tap("Sonuçları gör", in: app)
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "1 cevap")
+    }
+
+    @MainActor
+    func testTakeoverDeferralAndExpiredSession() async throws {
+        let app = try await signIn(scenario: "takeover")
+        tap("Bu cihazdan devam et", in: app)
+        let takeover = app.alerts["Çalışma bu cihaza aktarılsın mı?"]
+        takeover.buttons["Vazgeç"].tap()
+        let before = try await counts()
+        XCTAssertEqual(before.takeovers, 0)
+        tap("Bu cihazdan devam et", in: app)
+        takeover.buttons["Devral"].tap()
+        XCTAssertTrue(app.textFields["study.writtenAnswer"].waitForExistence(timeout: 8))
+
+        XCUIDevice.shared.press(.home)
+        _ = try await fixture("owner", method: "POST")
+        app.activate()
+        tap("Bu cihazdan devam et", in: app)
+        takeover.buttons["Devral"].tap()
+
+        let postpone = app.buttons["Şimdi yazamam"]
+        XCTAssertTrue(postpone.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Diğer seçenekler"].exists)
+        XCTAssertGreaterThan(postpone.frame.minY, app.textFields["study.writtenAnswer"].frame.maxY)
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        app.typeText("draft")
+        tap("Şimdi yazamam", in: app)
+        let deferral = app.alerts["Yazma soruları ertelensin mi?"]
+        deferral.buttons["Vazgeç"].tap()
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        XCTAssertEqual(app.textFields["study.writtenAnswer"].value as? String, "draft")
+        tap("Şimdi yazamam", in: app)
+        deferral.buttons["Ertele"].tap()
+        XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "0 cevap")
+        tap("study.results.Correct", in: app)
+        XCTAssertTrue(app.staticTexts["Bu kategoride cevap yok."].waitForExistence(timeout: 5))
+        tap("Kapat", in: app)
+        let after = try await counts()
+        XCTAssertEqual(after.takeovers, 2)
+        XCTAssertEqual(after.answers, 0)
+
+        XCUIDevice.shared.press(.home)
+        _ = try await fixture("expire", method: "POST")
+        app.activate()
+        XCTAssertTrue(app.buttons["Giriş yap"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testLongPromptAndKeyboardAtAccessibilityTextSize() async throws {
+        let app = try await signIn(scenario: "retry", launchArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        tap("Başla", in: app)
+        let prompt = app.staticTexts["Bir şeyi olabildiğince açık ve anlaşılır bir biçimde ifade etmek"]
+        XCTAssertTrue(prompt.waitForExistence(timeout: 8))
+        XCTAssertGreaterThan(prompt.frame.height, 140)
+        let field = app.textFields["study.writtenAnswer"]
+        for _ in 0..<4 where !field.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        field.tap()
+        field.typeText("explain")
+        XCTAssertEqual(field.value as? String, "explain")
+        XCTAssertTrue(app.buttons["Cevabı gönder"].isHittable)
+        capture("large-text", in: app)
+        tap("Cevabı gönder", in: app)
+        XCTAssertTrue(app.buttons["Yeniden dene"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testResultSummaryAndAnswerSheets() async throws {
+        let app = try await signIn(scenario: "visual")
+        XCTAssertTrue(app.buttons["Başla"].waitForExistence(timeout: 8))
+        capture("home", in: app)
+        tap("Başla", in: app)
+        XCTAssertTrue(app.buttons["study.option.1"].waitForExistence(timeout: 8))
+        capture("question", in: app)
+        tap("study.option.1", in: app)
+        let correct = app.descendants(matching: .any)["study.optionResult.0"]
+        let wrong = app.descendants(matching: .any)["study.optionResult.1"]
+        XCTAssertTrue(correct.waitForExistence(timeout: 8))
+        XCTAssertEqual(correct.value as? String, "Doğru")
+        XCTAssertEqual(wrong.value as? String, "Yanlış")
+        capture("feedback", in: app)
+        tap("Sonuçları gör", in: app)
+        let wrongRow = app.buttons["study.results.Wrong"]
+        XCTAssertTrue(wrongRow.waitForExistence(timeout: 8))
+        XCTAssertEqual(wrongRow.value as? String, "7 cevap")
+        XCTAssertEqual(app.buttons["study.results.Review"].value as? String, "0 cevap")
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "1 cevap")
+        XCTAssertFalse(app.navigationBars["Yanlış"].exists)
+        capture("results", in: app)
+        let home = app.buttons["Ana ekrana dön"]
+        let homeY = home.frame.midY
+
+        wrongRow.tap()
+        let bar = app.navigationBars["Yanlış"]
+        XCTAssertTrue(bar.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(bar.frame.minY, app.frame.height * 0.35)
+        capture("answers", in: app)
+        dragSheet(in: app, from: bar, to: 0.12)
+        XCTAssertLessThan(bar.frame.minY, app.frame.height * 0.35)
+        let list = app.descendants(matching: .any)["study.results.list.Wrong"]
+        list.swipeUp()
+        let lastAnswer = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Çalışma kelimesi 7")).firstMatch
+        XCTAssertTrue(lastAnswer.exists)
+        XCTAssertTrue(lastAnswer.label.contains("Başka bir cevap"))
+        XCTAssertTrue(lastAnswer.label.contains("İngilizce karşılığı"))
+        tap("Kapat", in: app)
+
+        tap("study.results.Review", in: app)
+        let empty = app.staticTexts["Bu kategoride cevap yok."]
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        dragSheet(in: app, from: app.navigationBars["Bilmiyorum"], to: 0.96)
+        XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(home.frame.midY, homeY, accuracy: 1)
+
+        tap("study.results.Correct", in: app)
+        XCTAssertTrue(app.navigationBars["Doğru"].waitForExistence(timeout: 5))
+        XCTAssertFalse(empty.exists)
+        tap("Kapat", in: app)
+        XCTAssertEqual(home.frame.midY, homeY, accuracy: 1)
+    }
+
+    @MainActor
+    private func dragSheet(in app: XCUIApplication, from bar: XCUIElement, to height: CGFloat) {
+        let handle = bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        let destination = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height))
+        handle.press(forDuration: 0.1, thenDragTo: destination)
+    }
+
+    @MainActor
+    private func capture(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "visual-\(name)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    @MainActor
+    private func signIn(scenario: String, launchArguments: [String] = []) async throws -> XCUIApplication {
+        continueAfterFailure = false
+        _ = try await fixture("reset", method: "POST", body: ["scenario": scenario])
+        let app = XCUIApplication()
+        app.launchArguments = launchArguments
+        app.launch()
+        let identifier = app.textFields["E-posta veya kullanıcı adı"]
+        XCTAssertTrue(identifier.waitForExistence(timeout: 12))
+        if scenario == "visual" { capture("login", in: app) }
+        identifier.tap()
+        identifier.typeText("fixture")
+        let password = app.secureTextFields["Parola"]
+        password.tap()
+        password.typeText("fixture-password")
+        tap("Giriş yap", in: app)
+        return app
+    }
+
+    @MainActor
+    private func tap(_ label: String, in app: XCUIApplication) {
+        let button = app.buttons[label]
+        XCTAssertTrue(button.waitForExistence(timeout: 12), "Missing button: \(label)")
+        for _ in 0..<4 where !button.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(button.isHittable, "Obscured button: \(label)")
+        button.tap()
+    }
+
+    @MainActor
+    private func counts() async throws -> Counts {
+        try JSONDecoder().decode(Counts.self, from: await fixture("state"))
+    }
+
+    @MainActor
+    private func fixture(_ route: String, method: String = "GET", body: [String: String]? = nil) async throws -> Data {
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:5165/__test/\(route)"))
+        var request = URLRequest(url: url, timeoutInterval: 5)
+        request.httpMethod = method
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        XCTAssertTrue((200..<300).contains(status), "Fixture returned \(status)")
+        return data
+    }
+
+    private struct Counts: Decodable {
+        let answers: Int
+        let takeovers: Int
+        let releases: Int
+    }
+}

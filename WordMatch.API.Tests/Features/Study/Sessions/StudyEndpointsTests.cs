@@ -363,6 +363,19 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
         while (completed.GetProperty("status").GetString() == "Active")
             completed = await AnswerUnknownAndReadSessionAsync(firstDevice, completed);
 
+        var ownerOverview = await firstDevice.GetFromJsonAsync<JsonElement>("/api/study");
+        var ownerAction = ownerOverview.GetProperty("nextAction");
+        Assert.Equal("Resume", ownerAction.GetProperty("kind").GetString());
+        Assert.Equal(
+            completed.GetProperty("sessionId").GetGuid(),
+            ownerAction.GetProperty("sessionId").GetGuid()
+        );
+        Assert.Equal("JobsAndWork", GetTopicName(ownerAction.GetProperty("topic")));
+        Assert.Equal(
+            "TechnologyAndMedia",
+            GetTopicName(ownerAction.GetProperty("pendingResults").GetProperty("topic"))
+        );
+
         using var secondDevice = CreateClient();
         await LoginAsync(secondDevice, email);
 

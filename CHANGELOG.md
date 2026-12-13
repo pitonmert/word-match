@@ -33,6 +33,31 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.3.0](https://github.com/pitonmert/word-match/releases/tag/v0.3.0) - 2026-12-13
+
+### Added
+
+- Added an iPhone app with persistent sign-in, topic and review sessions,
+  written and multiple-choice questions, and categorized results.
+- Added a home screen action to resume active work and pending results
+  across launches, with explicit takeover and server-based recovery
+  when an answer response is lost.
+- Added Cloudflare Access sign-in and automatic token renewal for the
+  iPhone app's production HTTPS connection.
+
+### Fixed
+
+- Show the completed topic on the iPhone home screen when results are pending,
+  and keep loaded results accessible during a connection failure.
+- Restore keyboard focus between written questions and after cancelling a
+  deferral. Keep answer actions usable at large text sizes.
+
+### Security
+
+- Update React Router, cross-spawn, and the minimatch dependency chains.
+- Align the API and test projects' Identity and EF Core packages at 10.0.16
+  and use ASP.NET Core 10.0.16 in the published API image.
+
 ## [v0.2.4](https://github.com/pitonmert/word-match/releases/tag/v0.2.4) - 2026-11-19
 
 ### Changed
@@ -218,5 +243,5 @@ kullanır.
 
 ### Added
 
-- Published the initial public baseline for WordMatch.
+- Published the initial public baseline for Word Match.
 - See [README.md](README.md) for project overview, architecture, setup, and usage details.

@@ -3,8 +3,8 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>0.2.4</Version>
-    <InformationalVersion>v0.2.4</InformationalVersion>
+    <Version>0.3.0</Version>
+    <InformationalVersion>v0.3.0</InformationalVersion>
     <UserSecretsId>0c691600-2955-4c55-ad86-3ce5b188e3ba</UserSecretsId>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
@@ -16,10 +16,10 @@
     </Content>
     <PackageReference
       Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore"
-      Version="10.0.11"
+      Version="10.0.16"
     />
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.3" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.11">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; analyzers</IncludeAssets>
     </PackageReference>

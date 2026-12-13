@@ -79,6 +79,13 @@ public sealed class StudyService(
             session is not null && IsSessionAvailableToDevice(session, deviceId);
         var nextActionTopic =
             session?.Status == StudySessionStatus.Active ? session.CurriculumTopic : plannableTopic;
+        var pendingResults = continuationReservation is null
+            ? null
+            : new StudyPendingResultsResponse(
+                continuationReservation.CurriculumTopic is { } completedTopic
+                    ? ToTopicResponse(completedTopic, completedWordIds, recognitionWordIds)
+                    : null
+            );
         var nextAction =
             session is not null
                 ? new StudyNextActionResponse(
@@ -88,7 +95,8 @@ public sealed class StudyService(
                     isSessionAvailable ? session.Id : null,
                     nextActionTopic is null
                         ? null
-                        : ToTopicResponse(nextActionTopic, completedWordIds, recognitionWordIds)
+                        : ToTopicResponse(nextActionTopic, completedWordIds, recognitionWordIds),
+                    pendingResults
                 )
             : plannableTopic is null ? null
             : new StudyNextActionResponse(

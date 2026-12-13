@@ -8,6 +8,14 @@ dist/
 .vite/
 dist-ssr/
 
+## Xcode user data and build outputs
+xcuserdata/
+*.xcuserstate
+DerivedData/
+WordMatch.iOS/build/
+WordMatch.iOS/Config/Local.xcconfig
+WordMatch.iOS/Config/Local.Release.xcconfig
+
 ## Logs
 *.log
 npm-debug.log*

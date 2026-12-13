@@ -28,8 +28,8 @@ etmek yerine ilgili kanonik belgeye bağlantı verin.
 # Word Match
 
 Word Match, Türkçe konuşan kullanıcıların İngilizce kelime haznesini düzenli
-çalışmayla geliştirmesi için hazırlanmış bir web uygulamasıdır. Oturumlar,
-cevaplar ve ilerleme kalıcı olarak saklanır.
+çalışmayla geliştirmesi için hazırlanmış bir web ve iPhone uygulamasıdır.
+Oturumlar, cevaplar ve ilerleme kalıcı olarak saklanır.
 
 Uygulamanın tek öğrenme akışı Study'dir ve başlangıçta çalışma türü, beceri
 veya yol seçimi yoktur. Sistem curriculum sırasındaki güncel konuyu açar;
@@ -116,6 +116,27 @@ Tarayıcıda `http://localhost:5174` adresini açın, hesap oluşturun ve
 `Konu değiştir` ile başka bir level/topic seçebilirsiniz. API'nin local health
 endpoint'i `http://localhost:5164/health` adresindedir.
 
+### iPhone
+
+`WordMatch.iOS/WordMatch.xcodeproj` projesini Xcode'da açın ve `WordMatch`
+scheme'ini seçin. Minimum sürüm iOS 18'dir. Mevcut bir hesapla giriş yapın.
+
+- **Debug (simülatör)** Mac'te çalışan `http://localhost:5164` API'sini kullanır.
+- **Debug (iPhone)** aynı ağdaki Mac'in adresini
+  `WordMatch.iOS/Config/Local.xcconfig` dosyasından okur. API'nin Mac'in yerel
+  IP'sinde de dinlemesi ve iPhone'da yerel ağ izninin verilmesi gerekir.
+- **Release (iPhone)** `https://wordmatch-ios.pitonmert.com` adresindeki
+  Cloudflare Access girişini açar. Ardından mevcut Word Match hesabınızla
+  giriş yapın. Web ve iPhone aynı API'deki ilerlemeyi kullanır.
+
+Yerel yapılandırma dosyaları Git tarafından yok sayılır. Fiziksel cihazdaki
+Debug derlemesi için `WordMatch.iOS/Config/Local.xcconfig` dosyasına Mac'in
+yerel adını girin:
+
+```xcconfig
+WORDMATCH_API_BASE_URL = http:$(WORDMATCH_URL_SLASH)$(WORDMATCH_URL_SLASH)mac.local:5164
+```
+
 ## Doğrulama
 
 API testlerini çalıştırın:
@@ -128,6 +149,17 @@ Web doğrulamalarını çalıştırın:
 
 ```bash
 npm run check --prefix WordMatch.Web
+```
+
+iPhone UI testleri ayrı bir yerel test API'si kullanır. İlk terminalde
+`python3 WordMatch.iOS/Tests/study_api_fixture.py` çalıştırın. İkinci
+terminalde yüklü bir iPhone simülatörü seçerek testi başlatın:
+
+```bash
+xcodebuild test -project WordMatch.iOS/WordMatch.xcodeproj -scheme WordMatch \
+  -destination 'platform=iOS Simulator,name=iPhone 17e' \
+  -parallel-testing-enabled NO -derivedDataPath WordMatch.iOS/build \
+  CODE_SIGNING_ALLOWED=NO 'WORDMATCH_API_BASE_URL=http://127.0.0.1:5165'
 ```
 
 Değişikliklerden önce whitespace ve patch hatalarını denetleyin:

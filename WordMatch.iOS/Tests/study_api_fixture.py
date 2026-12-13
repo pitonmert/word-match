@@ -1,0 +1,256 @@
+"""Loopback-only API fixture for the iPhone UI tests."""
+
+import json
+from email.utils import formatdate
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from time import time
+
+USER = {"userId": "fixture", "email": "fixture@example.test", "username": "fixture"}
+TOPIC = {
+    "id": 1, "level": "A1", "topic": "Animals", "introducedWordCount": 0,
+    "recognitionWordCount": 0, "wordCount": 2, "isCompleted": False,
+}
+TOPIC_ID = "00000000-0000-0000-0000-000000000001"
+NEXT_TOPIC = {**TOPIC, "id": 2, "topic": "Colors"}
+REVIEW_ID = "00000000-0000-0000-0000-000000000002"
+AUTH_COOKIE = "WordMatch.Auth.Development=fixture"
+LONG_PROMPT = "Bir şeyi olabildiğince açık ve anlaşılır bir biçimde ifade etmek"
+
+CHOICE = ("cat", "kedi", ["kedi", "köpek", "kuş", "balık"])
+WRITTEN = (LONG_PROMPT, "explain", [])
+
+
+class StudyFixture:
+    def reset(self, scenario):
+        self.scenario = scenario
+        self.signed_in = False
+        self.token_number = 0
+        self.token = None
+        self.answer_requests = 0
+        self.takeover_requests = 0
+        self.release_requests = 0
+        self.missed_read = False
+        self.unavailable = False
+        self.foreign = scenario == "takeover"
+        self.next_work = "Topic"
+        self.start("Topic" if self.foreign else None)
+
+    def start(self, mode):
+        self.mode = mode
+        self.session_id = REVIEW_ID if mode == "Review" else TOPIC_ID
+        self.completed = False
+        self.results = []
+        if mode == "Review" or self.scenario in ("retry", "takeover"):
+            self.questions = [WRITTEN]
+        elif self.scenario == "consecutive-writing":
+            self.questions = [("kedi", "cat", []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
+        elif self.scenario in ("restore", "offline-results"):
+            self.questions = [CHOICE]
+        elif self.scenario == "visual":
+            self.questions = [CHOICE] * 8
+            self.results = [
+                {"wordId": index + 1, "dimension": "WrittenRecognition",
+                 "prompt": f"Çalışma kelimesi {index + 1}", "correctAnswer": "İngilizce karşılığı",
+                 "selectedAnswer": "Başka bir cevap", "outcome": "Correct" if index == 0 else "Wrong",
+                 "isIntroduction": True}
+                for index in range(7)
+            ]
+        else:
+            self.questions = [CHOICE, WRITTEN]
+
+    def overview(self):
+        action = None
+        if self.mode:
+            action = {"kind": "Unavailable" if self.foreign else "Resume",
+                      "sessionId": None if self.foreign else self.session_id,
+                      "topic": TOPIC if self.mode == "Topic" else None}
+            if self.completed:
+                action["topic"] = NEXT_TOPIC
+                action["pendingResults"] = {"topic": TOPIC if self.mode == "Topic" else None}
+        elif self.next_work == "Topic":
+            action = {"kind": "StartTopic", "sessionId": None, "topic": TOPIC}
+        return {
+            "curriculumTopic": TOPIC if self.next_work == "Topic" else None,
+            "curriculumCompleted": self.next_work != "Topic",
+            "reviewQuestionCount": int(self.next_work == "Review"),
+            "nextAction": action, "levels": [{"level": "A1", "topics": [TOPIC]}],
+        }
+
+    def question(self):
+        index = len(self.results)
+        prompt, correct, options = self.questions[index]
+        question = {
+            "position": index, "wordId": index + 1,
+            "dimension": "WrittenRecognition" if options else "WrittenRecall",
+            "kind": "MultipleChoice" if options else "Written",
+            "prompt": prompt, "options": options, "isIntroduction": True,
+        }
+        return question, correct
+
+    def snapshot(self):
+        counts = {name: sum(result["outcome"] == outcome for result in self.results)
+                  for name, outcome in (("correctCount", "Correct"), ("reviewCount", "Review"), ("wrongCount", "Wrong"))}
+        return {
+            "sessionId": self.session_id, "mode": self.mode,
+            "status": "Completed" if self.completed else "Active",
+            "topic": TOPIC if self.mode == "Topic" else None,
+            "progress": {"answeredCount": len(self.results), "totalCount": len(self.questions), **counts},
+            "question": None if self.completed else self.question()[0],
+            "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results")
+                        and self.mode == "Topic", "results": self.results, "introducedWordCount": 0,
+                        "strengthenedWordCount": 0, "nextReviewAtUtc": None, "topicCompleted": False,
+                        "reviewQuestionCount": 0},
+        }
+
+    def answer(self, payload):
+        self.answer_requests += 1
+        if self.completed:
+            return 409, {"message": "Soru artık açık değil."}
+        question, correct = self.question()
+        if (payload.get("position"), payload.get("wordId")) != (question["position"], question["wordId"]):
+            return 409, {"message": "Soru artık açık değil."}
+        if self.scenario == "retry" and self.answer_requests == 1:
+            self.missed_read = True
+            return 503, {}
+        index, written = payload.get("selectedIndex"), payload.get("writtenAnswer")
+        selected = question["options"][index] if index is not None else written
+        outcome = "Review" if selected is None else "Correct" if selected == correct else "Wrong"
+        self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
+                             "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": True})
+        self.completed = len(self.results) == len(self.questions)
+        if self.scenario == "retry":
+            return 503, {}
+        return 200, {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
+                     "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
+                     "isComplete": self.completed, "session": self.snapshot()}
+
+
+fixture = StudyFixture()
+fixture.reset("study")
+
+
+class Handler(BaseHTTPRequestHandler):
+    def reply(self, status, body=None, cookie=None):
+        data = json.dumps(body).encode() if body is not None else b""
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
+        self.end_headers()
+        self.wfile.write(data)
+
+    def is_signed_in(self):
+        cookies = self.headers.get("Cookie", "").split("; ")
+        return fixture.signed_in and AUTH_COOKIE in cookies
+
+    def do_GET(self):
+        if self.path == "/__test/state":
+            self.reply(200, {"answers": fixture.answer_requests, "takeovers": fixture.takeover_requests,
+                             "releases": fixture.release_requests})
+        elif self.path == "/api/auth/antiforgery":
+            fixture.token_number += 1
+            fixture.token = f"fixture-token-{fixture.token_number}"
+            self.reply(200, {"token": fixture.token})
+        elif not self.is_signed_in():
+            self.reply(401)
+        elif self.path == "/api/auth/session":
+            self.reply(200, USER)
+        elif self.path == "/api/study":
+            if fixture.unavailable:
+                self.reply(503)
+            else:
+                self.reply(200, fixture.overview())
+        elif self.path.lower() == f"/api/study-sessions/{fixture.session_id}" and fixture.mode and not fixture.foreign:
+            if fixture.missed_read:
+                fixture.missed_read = False
+                self.reply(503)
+            else:
+                self.reply(200, fixture.snapshot())
+        else:
+            self.reply(404)
+
+    def do_POST(self):
+        size = int(self.headers.get("Content-Length", 0))
+        body = json.loads(self.rfile.read(size)) if size else {}
+        if self.path == "/__test/reset":
+            fixture.reset(body["scenario"])
+            return self.reply(204)
+        if self.path == "/__test/owner":
+            fixture.foreign = True
+            return self.reply(204)
+        if self.path == "/__test/expire":
+            fixture.signed_in = False
+            return self.reply(204)
+        if self.path == "/__test/reconnect":
+            fixture.unavailable = False
+            return self.reply(204)
+        if not self.validate_token():
+            return
+        if self.path == "/api/auth/login":
+            if body != {"identifier": "fixture", "password": "fixture-password"}:
+                return self.reply(401)
+            fixture.signed_in = True
+            expires = formatdate(time() + 3600, usegmt=True)
+            return self.reply(200, USER, f"{AUTH_COOKIE}; Path=/; HttpOnly; Expires={expires}")
+        if not self.is_signed_in():
+            return self.reply(401)
+        root = "/api/study-sessions"
+        current = f"{root}/{fixture.session_id}"
+        path = self.path.lower().rstrip("/")
+        if path == f"{root}/takeover" and fixture.mode:
+            fixture.foreign = False
+            fixture.takeover_requests += 1
+            self.reply(200, fixture.snapshot())
+        elif fixture.foreign:
+            self.reply(409, {"code": "study_session_owned_by_another_device"})
+        elif path == f"{root}/continue" and not fixture.mode and fixture.next_work == "Topic":
+            fixture.start("Topic")
+            self.reply(201, fixture.snapshot())
+        elif path == root and body.get("mode") == "Review" and not fixture.mode and fixture.next_work == "Review":
+            fixture.start("Review")
+            fixture.next_work = None
+            self.reply(201, fixture.snapshot())
+        elif path == f"{current}/answers" and fixture.mode:
+            self.reply(*fixture.answer(body))
+        elif path == f"{current}/deferrals" and fixture.mode and not fixture.completed:
+            if body != {"dimension": "WrittenRecall"}:
+                return self.reply(400)
+            fixture.questions = fixture.questions[:len(fixture.results)]
+            fixture.completed = True
+            self.reply(200, fixture.snapshot())
+        elif path == f"{current}/continue" and fixture.mode and fixture.completed:
+            fixture.start("Review")
+            fixture.next_work = None
+            if fixture.scenario == "study":
+                self.reply(503)
+            else:
+                self.reply(201, fixture.snapshot())
+        else:
+            self.reply(404)
+
+    def do_DELETE(self):
+        if not self.validate_token():
+            return
+        if not self.is_signed_in():
+            return self.reply(401)
+        if self.path.lower() != f"/api/study-sessions/{fixture.session_id}" or not fixture.completed:
+            return self.reply(404)
+        if fixture.scenario == "offline-results":
+            fixture.unavailable = True
+            return self.reply(503)
+        fixture.release_requests += 1
+        fixture.mode = None
+        fixture.next_work = "Review" if fixture.scenario == "restore" else None
+        self.reply(503 if fixture.scenario == "restore" else 204)
+
+    def validate_token(self):
+        token, fixture.token = fixture.token, None
+        if token is None or token != self.headers.get("X-XSRF-TOKEN"):
+            self.reply(400)
+            return False
+        return True
+
+
+if __name__ == "__main__":
+    HTTPServer(("127.0.0.1", 5165), Handler).serve_forever()

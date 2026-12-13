@@ -28,6 +28,22 @@ hiçbir madde, kaynak kodda uygulanmadan mevcut davranış sayılmaz.
 
 ## Şimdi
 
+### Native iOS — Cihaz Kabulü
+
+- [ ] Fiziksel iPhone'da yanlış parola, çıkış ve bağlantı kesintisinden sonra
+      yeniden denemeyi kontrol et.
+- [ ] Bir konu ve bir tekrar oturumunu tamamla. Klavyeyi, uzun metinleri ve
+      büyük yazı boyutunu kontrol et. Aktif soruda ve sonuçta uygulamayı
+      kapatıp aç. Ana ekrandaki **Devam et** ile bıraktığın ekrana dön.
+- [ ] Yerel web istemcisindeki çalışmayı iPhone'a devralmayı ve iptal edince
+      web'den devam etmeyi dene.
+- [ ] iPhone'da bir hafta kullan ve engelleyici sorunları düzelt.
+
+İlk sürüm dışında: iPad desteği, çevrimdışı cevaplama/senkronizasyon,
+SwiftData, widget, bildirimler, abonelikler, sesli beceriler, kapsamlı kelime
+kataloğu ve özel animasyon sistemi. App Store yayını ayrı aşamadır.
+Kayıt, hesap silme, gizlilik ve mağaza hazırlıkları yayın öncesinde ele alınacak.
+
 ### Mastery Görünürlüğü
 
 - `/api/words` kullanıcıdan bağımsız, salt okunur katalog olarak kalacak;
@@ -50,6 +66,12 @@ hiçbir madde, kaynak kodda uygulanmadan mevcut davranış sayılmaz.
   yaklaşımını ihtiyaç ortaya çıktığında tasarlamak.
 
 ## Sırada
+
+### iPhone Canlı API Kabulü
+
+- [ ] Cloudflare Tunnel ve Access üzerinden mobil adresi doğrula. Dahili
+      TestFlight derlemesiyle yerel ağ dışında web ile aynı hesabın ve
+      ilerlemenin kullanıldığını kontrol et.
 
 ### İçerik Kalitesi ve Yönetim
 
@@ -80,6 +102,7 @@ hiçbir madde, kaynak kodda uygulanmadan mevcut davranış sayılmaz.
 
 - Study ve tekrar davranışı gözlemlendikten sonra sürümlenmiş puan/motivasyon
   modelini değerlendirmek.
-- Çevrimdışı çalışma ve kurulabilir istemciyi değerlendirmek.
+- Çevrimdışı çalışma ve senkronizasyonu ilk native iOS sürümü sonrasında
+  değerlendirmek.
 - Sosyal çalışma veya canlı rekabeti; gizlilik, moderasyon, server-authoritative
   zaman ve reconnect gibi ayrı domain gereksinimleriyle ele almak.

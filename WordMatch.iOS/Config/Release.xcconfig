@@ -1,0 +1,4 @@
+WORDMATCH_URL_SLASH = /
+WORDMATCH_API_BASE_URL = https:$(WORDMATCH_URL_SLASH)$(WORDMATCH_URL_SLASH)wordmatch-ios.pitonmert.com
+
+#include? "Local.Release.xcconfig"

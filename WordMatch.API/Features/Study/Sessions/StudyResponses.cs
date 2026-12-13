@@ -17,8 +17,11 @@ public sealed record StudyLevelResponse(WordLevel Level, IReadOnlyList<StudyTopi
 public sealed record StudyNextActionResponse(
     StudyNextActionKind Kind,
     Guid? SessionId,
-    StudyTopicResponse? Topic
+    StudyTopicResponse? Topic,
+    StudyPendingResultsResponse? PendingResults = null
 );
+
+public sealed record StudyPendingResultsResponse(StudyTopicResponse? Topic);
 
 public enum StudyNextActionKind
 {

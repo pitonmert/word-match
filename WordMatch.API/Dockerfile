@@ -8,7 +8,7 @@ COPY . ./
 RUN dotnet publish WordMatch.API.csproj -c Release -o /app/publish \
     && test -f /app/publish/Content/Words.csv
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0.16 AS runtime
 WORKDIR /app
 EXPOSE 8080
 

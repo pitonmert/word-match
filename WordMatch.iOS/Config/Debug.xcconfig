@@ -1,0 +1,5 @@
+WORDMATCH_URL_SLASH = /
+WORDMATCH_API_BASE_URL =
+WORDMATCH_API_BASE_URL[sdk=iphonesimulator*] = http:$(WORDMATCH_URL_SLASH)$(WORDMATCH_URL_SLASH)localhost:5164
+
+#include? "Local.xcconfig"

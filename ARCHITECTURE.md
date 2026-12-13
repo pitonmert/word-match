@@ -206,6 +206,7 @@ proxy eder. API'nin bugün zorunlu bir harici TTS veya STT bağımlılığı yok
 ├── WordMatch.Web/                     # React istemcisi
 │   ├── public/sounds/                 # Mevcut feedback sesleri
 │   └── src/features/                  # auth, study, question-session ve words
+├── WordMatch.iOS/                     # SwiftUI iPhone istemcisi ve UI testleri
 ├── docker-compose.yml                 # Production topology
 └── .env.example                       # Secret içermeyen environment şablonu
 ```
@@ -311,6 +312,20 @@ uzun ömürlü immutable cache, `index.html` ve SPA fallback için `no-cache`
 kullanır. Yalnız güvenilir Docker Tunnel peer'ından gelen Cloudflare
 `CF-Connecting-IP` header'ını istemci IP'si olarak kabul eder; auth uçları için
 ayrıca Nginx seviyesinde IP tabanlı limit uygular.
+
+## 6.5 iPhone İstemcisi
+
+`Word Match`, iOS 18 ve üzeri için SwiftUI kullanır. `URLSession` giriş ve
+cihaz çerezlerini saklar. İstemci, yazma istekleri için güncel antiforgery
+anahtarı alır. Uygulama açılışta çalışma ana ekranını gösterir. Aktif çalışma
+veya bekleyen sonuç **Devam et** ile açılır. Çalışma ekranı ön plana dönünce
+güncel oturum sunucudan okunur. Bir yazma isteğinin sonucu belirsizse uygulama
+durumu yeniden okur. Soru seçimi, değerlendirme ve ilerleme API'ye aittir.
+
+Debug geliştirme API'sine bağlanır. Release, ayrı bir Cloudflare Access
+hostname'i üzerinden web ile aynı API'yi kullanır. Managed OAuth token'ları
+Keychain'de, Word Match oturumu ise çerez deposunda saklanır. Kurulum adımları
+[README](README.md#iphone) dosyasındadır.
 
 # 7. Modüller
 
