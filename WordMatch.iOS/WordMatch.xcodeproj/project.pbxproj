@@ -17,6 +17,7 @@
 		A1B2C3D40000000000000036 /* CloudflareAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000035 /* CloudflareAccess.swift */; };
 		A1B2C3D40000000000000038 /* CloudflareSignInButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */; };
 		A1B2C3D40000000000000034 /* StudySessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000033 /* StudySessionModel.swift */; };
+		A1B2C3D4000000000000003A /* StudyAnswerQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000039 /* StudyAnswerQueue.swift */; };
 		A1B2C3D40000000000000022 /* StudyResultsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000021 /* StudyResultsView.swift */; };
 		A1B2C3D40000000000000025 /* StudyFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000024 /* StudyFlowTests.swift */; };
 		A1B2C3D40000000000000030 /* WordMatchStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000002F /* WordMatchStyle.swift */; };
@@ -48,6 +49,7 @@
 		A1B2C3D40000000000000035 /* CloudflareAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudflareAccess.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudflareSignInButton.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000033 /* StudySessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudySessionModel.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000039 /* StudyAnswerQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyAnswerQueue.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000021 /* StudyResultsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyResultsView.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000023 /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Config/Release.xcconfig; sourceTree = "<group>"; };
 		A1B2C3D40000000000000024 /* StudyFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyFlowTests.swift; sourceTree = "<group>"; };
@@ -89,6 +91,7 @@
 				A1B2C3D40000000000000035 /* CloudflareAccess.swift */,
 				A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */,
 				A1B2C3D40000000000000033 /* StudySessionModel.swift */,
+				A1B2C3D40000000000000039 /* StudyAnswerQueue.swift */,
 				A1B2C3D40000000000000021 /* StudyResultsView.swift */,
 				A1B2C3D4000000000000001B /* StudyModels.swift */,
 				A1B2C3D40000000000000004 /* APIConfiguration.swift */,
@@ -214,6 +217,7 @@
 				A1B2C3D40000000000000036 /* CloudflareAccess.swift in Sources */,
 				A1B2C3D40000000000000038 /* CloudflareSignInButton.swift in Sources */,
 				A1B2C3D40000000000000034 /* StudySessionModel.swift in Sources */,
+				A1B2C3D4000000000000003A /* StudyAnswerQueue.swift in Sources */,
 				A1B2C3D40000000000000022 /* StudyResultsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

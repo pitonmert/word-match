@@ -33,6 +33,20 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.3.1](https://github.com/pitonmert/word-match/releases/tag/v0.3.1) - 2026-12-14
+
+### Changed
+
+- Load the active session on iPhone and show answer feedback immediately,
+  while saving answers to the shared account in the background.
+- Reuse the study request verification token across answers.
+
+### Fixed
+
+- Keep unsent iPhone answers across app restarts and retry them in order.
+- Preserve server progress when another device takes over, and acknowledge
+  a retried answer without counting it twice.
+
 ## [v0.3.0](https://github.com/pitonmert/word-match/releases/tag/v0.3.0) - 2026-12-13
 
 ### Added

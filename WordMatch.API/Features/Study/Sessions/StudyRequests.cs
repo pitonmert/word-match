@@ -12,7 +12,8 @@ public sealed record AnswerStudyQuestionRequest(
     int Position,
     int WordId,
     int? SelectedIndex,
-    string? WrittenAnswer = null
+    string? WrittenAnswer = null,
+    string? ExpectedRevision = null
 );
 
 public sealed record DeferStudySkillRequest(

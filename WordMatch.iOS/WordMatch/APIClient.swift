@@ -1,8 +1,12 @@
 import Foundation
 
-struct APIClient {
+@MainActor
+final class APIClient {
     let baseURL: URL
-    var access: CloudflareAccess?
+    let access: CloudflareAccess?
+
+    private var authenticationGeneration = UUID()
+    private var antiforgeryRequest: (id: UUID, task: Task<String, Error>)?
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.default
@@ -15,6 +19,11 @@ struct APIClient {
         return URLSession(configuration: configuration, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
+    init(baseURL: URL, access: CloudflareAccess?) {
+        self.baseURL = baseURL
+        self.access = access
+    }
+
     func sessionUser() async throws -> AuthenticatedUser? {
         do {
             let request = URLRequest(url: authURL("session"))
@@ -26,14 +35,16 @@ struct APIClient {
     }
 
     func signIn(identifier: String, password: String) async throws -> AuthenticatedUser {
+        invalidateAuthentication()
         let body = try JSONEncoder().encode(LoginRequest(identifier: identifier, password: password))
-        let data = try await mutate(authURL("login"), body: body)
+        let data = try await mutate(authURL("login"), body: body, cacheAntiforgeryToken: false)
         return try decode(AuthenticatedUser.self, from: data)
     }
 
     func signOut() async {
+        invalidateAuthentication()
         defer { removeAuthCookies() }
-        _ = try? await mutate(authURL("logout"))
+        _ = try? await mutate(authURL("logout"), cacheAntiforgeryToken: false)
     }
 
     func studyOverview() async throws -> StudyOverview {
@@ -42,34 +53,36 @@ struct APIClient {
     }
 
     func studySession(id: UUID) async throws -> StudySession {
-        let request = URLRequest(url: studySessionURL(id))
+        let request = URLRequest(url: questionPackageURL(studySessionURL(id)))
         return try decode(StudySession.self, from: await send(request))
     }
 
     func continueStudy() async throws -> StudySession {
-        try decode(StudySession.self, from: await mutate(studySessionsURL.appending(path: "continue")))
+        try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL.appending(path: "continue"))))
     }
 
     func takeOverStudy() async throws -> StudySession {
-        try decode(StudySession.self, from: await mutate(studySessionsURL.appending(path: "takeover")))
+        try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL.appending(path: "takeover"))))
     }
 
     func startReview() async throws -> StudySession {
         let body = try JSONEncoder().encode(StartStudyRequest(mode: .review))
-        return try decode(StudySession.self, from: await mutate(studySessionsURL, body: body))
+        return try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL), body: body))
     }
 
     func answer(
         sessionID: UUID,
         question: StudyQuestion,
         selectedIndex: Int? = nil,
-        writtenAnswer: String? = nil
+        writtenAnswer: String? = nil,
+        expectedRevision: String? = nil
     ) async throws -> StudyAnswer {
         let body = try JSONEncoder().encode(AnswerRequest(
             position: question.position,
             wordId: question.wordId,
             selectedIndex: selectedIndex,
-            writtenAnswer: writtenAnswer
+            writtenAnswer: writtenAnswer,
+            expectedRevision: expectedRevision
         ))
         let url = studySessionURL(sessionID).appending(path: "answers")
         return try decode(StudyAnswer.self, from: await mutate(url, body: body))
@@ -77,12 +90,12 @@ struct APIClient {
 
     func deferSkill(sessionID: UUID, dimension: StudyDimension) async throws -> StudySession {
         let body = try JSONEncoder().encode(DeferralRequest(dimension: dimension))
-        let url = studySessionURL(sessionID).appending(path: "deferrals")
+        let url = questionPackageURL(studySessionURL(sessionID).appending(path: "deferrals"))
         return try decode(StudySession.self, from: await mutate(url, body: body))
     }
 
     func continueStudy(after sessionID: UUID) async throws -> StudySession {
-        let url = studySessionURL(sessionID).appending(path: "continue")
+        let url = questionPackageURL(studySessionURL(sessionID).appending(path: "continue"))
         return try decode(StudySession.self, from: await mutate(url))
     }
 
@@ -90,19 +103,68 @@ struct APIClient {
         _ = try await mutate(studySessionURL(sessionID), method: "DELETE")
     }
 
-    private func mutate(_ url: URL, method: String = "POST", body: Data? = nil) async throws -> Data {
-        let tokenRequest = URLRequest(url: authURL("antiforgery"))
-        let data = try await send(tokenRequest)
-        let antiforgery = try decode(AntiforgeryResponse.self, from: data)
-
+    private func mutate(
+        _ url: URL,
+        method: String = "POST",
+        body: Data? = nil,
+        cacheAntiforgeryToken: Bool = true
+    ) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue(antiforgery.token, forHTTPHeaderField: "X-XSRF-TOKEN")
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
         }
-        return try await send(request)
+
+        guard cacheAntiforgeryToken else {
+            request.setValue(try await fetchAntiforgeryToken(), forHTTPHeaderField: "X-XSRF-TOKEN")
+            return try await send(request)
+        }
+
+        let generation = authenticationGeneration
+        var canRefresh = true
+        while true {
+            let (id, token) = try await cachedAntiforgeryToken()
+            request.setValue(token, forHTTPHeaderField: "X-XSRF-TOKEN")
+            do {
+                return try await send(request)
+            } catch let error as APIError where error.isAntiforgeryRejected {
+                // The server rejects this before executing the mutation.
+                if antiforgeryRequest?.id == id { clearAntiforgeryToken() }
+                guard canRefresh, authenticationGeneration == generation else { throw error }
+                canRefresh = false
+            }
+        }
+    }
+
+    private func cachedAntiforgeryToken() async throws -> (id: UUID, token: String) {
+        let entry = antiforgeryRequest ?? (id: UUID(), task: Task { try await fetchAntiforgeryToken() })
+        antiforgeryRequest = entry
+        let token: String
+        do {
+            token = try await entry.task.value
+        } catch {
+            if antiforgeryRequest?.id == entry.id { clearAntiforgeryToken() }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard antiforgeryRequest?.id == entry.id else { throw CancellationError() }
+        return (entry.id, token)
+    }
+
+    private func fetchAntiforgeryToken() async throws -> String {
+        let request = URLRequest(url: authURL("antiforgery"))
+        return try decode(AntiforgeryResponse.self, from: await send(request)).token
+    }
+
+    private func clearAntiforgeryToken() {
+        antiforgeryRequest?.task.cancel()
+        antiforgeryRequest = nil
+    }
+
+    private func invalidateAuthentication() {
+        authenticationGeneration = UUID()
+        clearAntiforgeryToken()
     }
 
     private func authURL(_ action: String) -> URL {
@@ -117,7 +179,12 @@ struct APIClient {
         studySessionsURL.appending(path: id.uuidString)
     }
 
+    private func questionPackageURL(_ url: URL) -> URL {
+        url.appending(queryItems: [URLQueryItem(name: "questionPackage", value: "1")])
+    }
+
     private func send(_ request: URLRequest) async throws -> Data {
+        let generation = authenticationGeneration
         var request = request
         let token = try await access?.token()
         if let token {
@@ -136,6 +203,9 @@ struct APIClient {
             throw APIError.accessRequired
         }
         guard (200..<300).contains(httpResponse.statusCode) else {
+            if httpResponse.statusCode == 401, authenticationGeneration == generation {
+                invalidateAuthentication()
+            }
             if httpResponse.statusCode == 400 || httpResponse.statusCode == 409,
                 let problem = try? JSONDecoder().decode(StudyProblemResponse.self, from: data)
             {
@@ -154,6 +224,7 @@ struct APIClient {
     }
 
     func removeAuthCookies() {
+        invalidateAuthentication()
         let storage = HTTPCookieStorage.shared
         let authNames = ["WordMatch.Auth.Development", "__Host-WordMatch.Auth"]
         let antiforgeryNames = ["WordMatch.XSRF.Development", "__Host-WordMatch.XSRF"]
@@ -195,6 +266,7 @@ struct APIClient {
         let wordId: Int
         let selectedIndex: Int?
         let writtenAnswer: String?
+        let expectedRevision: String?
     }
 
     private struct DeferralRequest: Encodable {
@@ -217,6 +289,11 @@ enum APIError: Error {
 
     var isOwnedByAnotherDevice: Bool {
         if case .studyRejected(409, "study_session_owned_by_another_device", _) = self { return true }
+        return false
+    }
+
+    fileprivate var isAntiforgeryRejected: Bool {
+        if case .studyRejected(400, nil, "İstek doğrulama anahtarı eksik veya geçersiz.") = self { return true }
         return false
     }
 }

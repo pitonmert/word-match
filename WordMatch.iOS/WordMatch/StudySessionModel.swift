@@ -5,10 +5,11 @@ import Observation
 @Observable
 final class StudySessionModel {
     private let client: APIClient
+    let answerQueue: StudyAnswerQueue
     private let onClose: () -> Void
     private let onSessionExpired: () -> Void
 
-    private(set) var session: StudySession
+    private var serverSession: StudySession
     private(set) var feedback: Feedback?
     private(set) var draft = ""
     private(set) var operationInProgress = false
@@ -21,16 +22,21 @@ final class StudySessionModel {
     init(
         session: StudySession,
         client: APIClient,
+        answerQueue: StudyAnswerQueue,
         onClose: @escaping () -> Void,
         onSessionExpired: @escaping () -> Void
     ) {
-        self.session = session
+        self.serverSession = session
         self.client = client
+        self.answerQueue = answerQueue
         self.onClose = onClose
         self.onSessionExpired = onSessionExpired
     }
 
     var needsSync: Bool { retrySync != nil }
+    var session: StudySession { answerQueue.projectedSession(for: serverSession.id) ?? serverSession }
+    var hasPendingAnswers: Bool { answerQueue.hasPendingAnswers(for: session.id) }
+    var queueIssue: StudyAnswerQueue.Issue? { answerQueue.owns(session.id) ? answerQueue.issue : nil }
 
     var currentQuestion: StudyQuestion? {
         feedback == nil && session.status == .active ? session.question : nil
@@ -63,8 +69,25 @@ final class StudySessionModel {
     }
 
     func submit(_ question: StudyQuestion, selectedIndex: Int? = nil, writtenAnswer: String? = nil) {
-        guard question.matches(currentQuestion) else { return }
+        guard !isBlocked, question.matches(currentQuestion) else { return }
         if let writtenAnswer, writtenAnswer.isEmpty { return }
+        if answerQueue.owns(session.id) {
+            do {
+                let (packaged, result) = try answerQueue.append(
+                    sessionId: session.id, question: question, selectedIndex: selectedIndex, writtenAnswer: writtenAnswer
+                )
+                draft = ""
+                errorMessage = nil
+                feedback = Feedback(
+                    question: question, outcome: result.outcome,
+                    correctAnswer: result.correctAnswer, selectedAnswer: result.selectedAnswer,
+                    correctIndex: packaged.correctIndex, selectedIndex: selectedIndex
+                )
+            } catch {
+                errorMessage = "Cevap cihazda kaydedilemedi. Yeniden dene."
+            }
+            return
+        }
         mutate(syncIntent: .answer(question)) { [self] in
             let answer = try await client.answer(
                 sessionID: session.id,
@@ -75,7 +98,7 @@ final class StudySessionModel {
             let selected = answer.selectedIndex.flatMap { index in
                 question.options.indices.contains(index) ? question.options[index] : nil
             } ?? answer.writtenAnswer
-            apply(answer.session)
+            try apply(answer.session)
             feedback = Feedback(
                 question: question, outcome: answer.outcome,
                 correctAnswer: answer.correctAnswer, selectedAnswer: selected,
@@ -86,20 +109,20 @@ final class StudySessionModel {
     }
 
     func deferWriting() {
-        guard currentQuestion?.dimension == .writtenRecall else { return }
+        guard !hasPendingAnswers, currentQuestion?.dimension == .writtenRecall else { return }
         mutate { [self] in
-            apply(try await client.deferSkill(sessionID: session.id, dimension: .writtenRecall))
+            try apply(await client.deferSkill(sessionID: session.id, dimension: .writtenRecall))
         }
     }
 
     func continueStudy() {
-        guard isShowingResults, session.summary.canContinue else { return }
-        mutate { [self] in apply(try await client.continueStudy(after: session.id)) }
+        guard !hasPendingAnswers, isShowingResults, session.summary.canContinue else { return }
+        mutate { [self] in try apply(await client.continueStudy(after: session.id)) }
     }
 
     func returnHome() {
         guard isShowingResults, !operationInProgress else { return }
-        if needsSync {
+        if needsSync || hasPendingAnswers {
             // Keep any server reservation so the results can be resumed.
             close()
             return
@@ -125,6 +148,10 @@ final class StudySessionModel {
 
     func requestSync() {
         guard !isClosing else { return }
+        if hasPendingAnswers {
+            answerQueue.retry()
+            return
+        }
         if operationInProgress {
             refreshWhenIdle = true
         } else {
@@ -158,10 +185,11 @@ final class StudySessionModel {
             let sameState = updated.id == previous.id && updated.status == previous.status
                 && (previous.question?.matches(updated.question) ?? (updated.question == nil))
             if sameState {
-                session = updated
+                try answerQueue.open(updated)
+                serverSession = updated
                 errorMessage = mutationError
             } else {
-                apply(updated)
+                try apply(updated)
                 if case .answer(let question) = intent,
                     updated.id == previous.id,
                     updated.progress.answeredCount == previous.progress.answeredCount + 1,
@@ -199,8 +227,9 @@ final class StudySessionModel {
         return try await client.studySession(id: id)
     }
 
-    private func apply(_ updated: StudySession) {
-        session = updated
+    private func apply(_ updated: StudySession) throws {
+        try answerQueue.open(updated)
+        serverSession = updated
         draft = ""
         feedback = nil
         errorMessage = nil

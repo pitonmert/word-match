@@ -7,6 +7,7 @@ struct StudyHomeView: View {
     let onSignOut: () -> Void
     let onSessionExpired: () -> Void
 
+    @State private var answerQueue: StudyAnswerQueue
     @State private var state = LoadState.loading
     @State private var isOpeningSession = false
     @State private var actionError: String?
@@ -14,6 +15,18 @@ struct StudyHomeView: View {
     @State private var openedSession: StudySession?
     @State private var isRefreshing = false
     @Environment(\.scenePhase) private var scenePhase
+
+    init(
+        client: APIClient, user: AuthenticatedUser, isSigningOut: Bool,
+        onSignOut: @escaping () -> Void, onSessionExpired: @escaping () -> Void
+    ) {
+        self.client = client
+        self.username = user.username
+        self.isSigningOut = isSigningOut
+        self.onSignOut = onSignOut
+        self.onSessionExpired = onSessionExpired
+        _answerQueue = State(initialValue: StudyAnswerQueue(client: client, userId: user.userId))
+    }
 
     var body: some View {
         ScrollView {
@@ -52,9 +65,13 @@ struct StudyHomeView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh() } }
         }
+        .onChange(of: answerQueue.issue) { _, issue in
+            if issue == .signedOut { expireSession() }
+            if issue == .conflict { openedSession = nil }
+        }
         .alert("Çalışma bu cihaza aktarılsın mı?", isPresented: $isConfirmingTakeover) {
             Button("Vazgeç", role: .cancel) {}
-            Button("Devral") { openSession { try await client.takeOverStudy() } }
+            Button("Devral") { openSession(replacing: true) { try await client.takeOverStudy() } }
         } message: {
             Text("İlerlemen korunur.")
         }
@@ -62,8 +79,9 @@ struct StudyHomeView: View {
             StudySessionView(
                 session: session,
                 client: client,
+                answerQueue: answerQueue,
                 onClose: { openedSession = nil },
-                onSessionExpired: onSessionExpired
+                onSessionExpired: expireSession
             )
         }
     }
@@ -81,7 +99,10 @@ struct StudyHomeView: View {
             Spacer(minLength: 0)
             Menu {
                 Text(username)
-                Button("Çıkış yap", systemImage: "rectangle.portrait.and.arrow.right", action: onSignOut)
+                Button("Çıkış yap", systemImage: "rectangle.portrait.and.arrow.right") {
+                    answerQueue.pause()
+                    onSignOut()
+                }
             } label: {
                 Image(systemName: "person.fill")
                     .font(.headline)
@@ -195,6 +216,9 @@ struct StudyHomeView: View {
         if let actionError {
             Text(actionError).foregroundStyle(MatchTheme.error)
         }
+        if answerQueue.issue == .conflict {
+            Text("Çalışma başka bir cihazda güncellendi.").foregroundStyle(MatchTheme.muted)
+        }
     }
 
     private func cardHeading(for action: StudyNextAction?) -> LocalizedStringKey {
@@ -232,12 +256,14 @@ struct StudyHomeView: View {
         do {
             var overview = try await client.studyOverview()
             try Task.checkCancellation()
+            answerQueue.synchronizeIfOwned(overview)
             if openResumableSession, overview.nextAction?.kind == .resume,
                 let id = overview.nextAction?.sessionId
             {
                 do {
                     let session = try await client.studySession(id: id)
                     try Task.checkCancellation()
+                    try answerQueue.open(session)
                     openedSession = session
                 } catch APIError.httpStatus(404) {
                     overview = try await client.studyOverview()
@@ -248,29 +274,36 @@ struct StudyHomeView: View {
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }
         } catch APIError.httpStatus(401) {
-            onSessionExpired()
+            expireSession()
         } catch {
             guard !Task.isCancelled else { return }
             state = .failed(message(for: error))
         }
     }
 
-    private func openSession(_ request: @escaping () async throws -> StudySession) {
+    private func openSession(replacing: Bool = false, _ request: @escaping () async throws -> StudySession) {
         guard !isBusy else { return }
         isOpeningSession = true
         actionError = nil
         Task {
             defer { isOpeningSession = false }
             do {
-                openedSession = try await request()
+                let session = try await request()
+                try answerQueue.open(session, replacing: replacing)
+                openedSession = session
             } catch APIError.httpStatus(401) {
-                onSessionExpired()
+                expireSession()
             } catch {
                 let unavailable = (error as? APIError)?.isOwnedByAnotherDevice == true
                 actionError = unavailable ? nil : message(for: error)
                 await loadOverview(openResumableSession: !unavailable)
             }
         }
+    }
+
+    private func expireSession() {
+        answerQueue.pause()
+        onSessionExpired()
     }
 
     private func message(for error: Error) -> String {

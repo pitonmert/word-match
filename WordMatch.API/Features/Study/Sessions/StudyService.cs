@@ -1,3 +1,4 @@
+using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using WordMatch.API.Data;
@@ -17,6 +18,10 @@ public sealed class StudyService(
     private const string ServerDefaultDeviceId = "server-default-device";
 
     private const string SessionOwnedByAnotherDeviceCode = "study_session_owned_by_another_device";
+    private const string SessionChangedCode = "study_session_changed";
+
+    private bool WantsQuestionPackage =>
+        httpContextAccessor.HttpContext?.Request.Query["questionPackage"].ToString() == "1";
 
     private string GetCurrentDeviceId() =>
         httpContextAccessor.HttpContext is { } context
@@ -330,11 +335,13 @@ public sealed class StudyService(
 
         if (session.OwnerDeviceId != deviceId)
         {
+            var activity = NextActivity(session.LastActivityAtUtc, timeProvider.GetUtcNow());
             var claimed = await db
                 .StudySessions.Where(item =>
                     item.Id == session.Id
                     && item.UserId == userId
                     && item.OwnerDeviceId == session.OwnerDeviceId
+                    && item.LastActivityAtUtc == session.LastActivityAtUtc
                     && (
                         item.Status == StudySessionStatus.Active
                         || (
@@ -347,7 +354,7 @@ public sealed class StudyService(
                     setters =>
                         setters
                             .SetProperty(item => item.OwnerDeviceId, deviceId)
-                            .SetProperty(item => item.LastActivityAtUtc, timeProvider.GetUtcNow()),
+                            .SetProperty(item => item.LastActivityAtUtc, activity),
                     cancellationToken
                 );
             if (claimed == 0)
@@ -495,6 +502,12 @@ public sealed class StudyService(
         CancellationToken cancellationToken
     )
     {
+        // The package and its revision must describe the same version of the session.
+        await using var transaction = WantsQuestionPackage
+            ? await db.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+        if (transaction is not null)
+            await LockSessionAsync(userId, sessionId, cancellationToken);
         var session = await LoadSessionAsync(
             userId,
             sessionId,
@@ -504,7 +517,10 @@ public sealed class StudyService(
         if (session.Status == StudySessionStatus.Abandoned)
             throw new StudyNotFoundException();
 
-        return await ToResponseAsync(userId, session, cancellationToken);
+        var response = await ToResponseAsync(userId, session, cancellationToken);
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
+        return response;
     }
 
     public async Task<StudyAnswerResponse> AnswerAsync(
@@ -518,9 +534,55 @@ public sealed class StudyService(
             throw new StudyValidationException("Yalnızca bir cevap türü gönderin.");
 
         var deviceId = GetCurrentDeviceId();
-        var session = await LoadSessionAsync(userId, sessionId, deviceId, cancellationToken);
+        var usesRevision = request.ExpectedRevision is not null;
+        var normalizedAnswer = request.WrittenAnswer is null
+            ? null
+            : QuestionFactory.NormalizeAnswer(request.WrittenAnswer);
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockSessionAsync(userId, sessionId, cancellationToken);
+        var session = await LoadSessionAsync(
+            userId,
+            sessionId,
+            deviceId,
+            cancellationToken,
+            usesRevision
+        );
+
+        if (usesRevision && request.ExpectedRevision != Revision(session))
+        {
+            // A lost response may be retried only while this is still the last committed answer.
+            var previous = session.Questions.SingleOrDefault(item =>
+                item.Position == request.Position
+            );
+            if (
+                session.Status != StudySessionStatus.Abandoned
+                && previous is not null
+                && previous.WordId == request.WordId
+                && previous.Outcome is not null
+                && previous.AnsweredAtUtc == session.LastActivityAtUtc
+                && previous.SelectedIndex == request.SelectedIndex
+                && previous.SelectedText == normalizedAnswer
+            )
+            {
+                var replay = await ToAnswerResponseAsync(
+                    userId,
+                    session,
+                    previous,
+                    true,
+                    cancellationToken
+                );
+                await transaction.CommitAsync(cancellationToken);
+                return replay;
+            }
+
+            throw new StudyConflictException(
+                "Çalışma başka bir yerde güncellendi.",
+                SessionChangedCode
+            );
+        }
+
         if (session.Status != StudySessionStatus.Active)
-            throw new StudyConflictException("Bu Study oturumu etkin değil.");
+            throw new StudyConflictException("Bu Study oturumu etkin değil.", SessionChangedCode);
 
         var question = session
             .Questions.OrderBy(item => item.Position)
@@ -530,36 +592,15 @@ public sealed class StudyService(
             || question.Position != request.Position
             || question.WordId != request.WordId
         )
-            throw new StudyConflictException("Bu soru artık etkin değil.");
+            throw new StudyConflictException("Bu soru artık etkin değil.", SessionChangedCode);
 
-        var normalizedAnswer = request.WrittenAnswer is null
-            ? null
-            : QuestionFactory.NormalizeAnswer(request.WrittenAnswer);
         var outcome = DetermineOutcome(question, request.SelectedIndex, normalizedAnswer);
         var now = timeProvider.GetUtcNow();
-
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
-        var affectedQuestions = await db
-            .StudySessionQuestions.Where(item =>
-                item.StudySessionId == sessionId
-                && item.Position == request.Position
-                && item.WordId == request.WordId
-                && item.Outcome == null
-            )
-            .ExecuteUpdateAsync(
-                setters =>
-                    setters
-                        .SetProperty(item => item.Outcome, outcome)
-                        .SetProperty(item => item.SelectedIndex, request.SelectedIndex)
-                        .SetProperty(item => item.SelectedText, normalizedAnswer)
-                        .SetProperty(item => item.AnsweredAtUtc, now),
-                cancellationToken
-            );
-        if (affectedQuestions != 1)
-        {
-            await transaction.RollbackAsync(cancellationToken);
-            throw new StudyConflictException("Bu soru daha önce cevaplandı.");
-        }
+        var activity = NextActivity(session.LastActivityAtUtc, now);
+        question.Outcome = outcome;
+        question.SelectedIndex = request.SelectedIndex;
+        question.SelectedText = normalizedAnswer;
+        question.AnsweredAtUtc = activity;
 
         var existingMastery = await db.UserWordMastery.SingleOrDefaultAsync(
             item =>
@@ -597,9 +638,8 @@ public sealed class StudyService(
 
         MasteryScheduler.Apply(existingMastery, outcome, now);
 
-        var remainingCount = session.Questions.Count(item => item.Outcome is null) - 1;
-        session.LastActivityAtUtc = now;
-        if (remainingCount == 0)
+        session.LastActivityAtUtc = activity;
+        if (session.Questions.All(item => item.Outcome is not null))
         {
             session.Status = StudySessionStatus.Completed;
             session.CompletedAtUtc = now;
@@ -607,18 +647,33 @@ public sealed class StudyService(
         }
 
         await db.SaveChangesAsync(cancellationToken);
+        var response = await ToAnswerResponseAsync(
+            userId,
+            session,
+            question,
+            usesRevision,
+            cancellationToken
+        );
         await transaction.CommitAsync(cancellationToken);
-        db.ChangeTracker.Clear();
+        return response;
+    }
 
-        var updated = await LoadSessionAsync(userId, sessionId, deviceId, cancellationToken);
-        var response = await ToResponseAsync(userId, updated, cancellationToken);
+    private async Task<StudyAnswerResponse> ToAnswerResponseAsync(
+        string userId,
+        StudySession session,
+        StudySessionQuestion question,
+        bool usesRevision,
+        CancellationToken cancellationToken
+    )
+    {
+        var response = await ToResponseAsync(userId, session, cancellationToken, usesRevision);
         return new StudyAnswerResponse(
-            outcome,
+            question.Outcome!.Value,
             question.CorrectIndex,
-            request.SelectedIndex,
-            normalizedAnswer,
+            question.SelectedIndex,
+            question.SelectedText,
             question.CorrectAnswerSnapshot,
-            updated.Status == StudySessionStatus.Completed,
+            session.Status == StudySessionStatus.Completed,
             response
         );
     }
@@ -633,6 +688,8 @@ public sealed class StudyService(
         if (!StudyPlanner.SupportedDimensions.Contains(request.Dimension))
             throw new StudyValidationException("Bu soru türü ertelenemez.");
 
+        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        await LockSessionAsync(userId, sessionId, cancellationToken);
         var session = await LoadSessionAsync(
             userId,
             sessionId,
@@ -643,7 +700,6 @@ public sealed class StudyService(
             throw new StudyConflictException("Bu Study oturumu etkin değil.");
 
         var now = timeProvider.GetUtcNow();
-        await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var pause = await db.UserStudySkillPauses.SingleOrDefaultAsync(
             item => item.UserId == userId && item.Dimension == request.Dimension,
             cancellationToken
@@ -669,7 +725,7 @@ public sealed class StudyService(
         _ = StudyPlanner.ResolveAllowedDimensions(pausedDimensions);
         var pending = session.Questions.Where(item => item.Outcome is null).ToList();
 
-        session.LastActivityAtUtc = now;
+        session.LastActivityAtUtc = NextActivity(session.LastActivityAtUtc, now);
         db.StudySessionQuestions.RemoveRange(pending);
         session.Status = StudySessionStatus.Completed;
         session.CompletedAtUtc = now;
@@ -1096,11 +1152,37 @@ public sealed class StudyService(
             .Select(item => item.Dimension)
             .ToHashSetAsync(cancellationToken);
 
+    private async Task LockSessionAsync(
+        string userId,
+        Guid sessionId,
+        CancellationToken cancellationToken
+    )
+    {
+        var rows = await db
+            .Database.SqlQuery<int>(
+                $"""SELECT 1 AS "Value" FROM "StudySessions" WHERE "Id" = {sessionId} AND "UserId" = {userId} FOR UPDATE"""
+            )
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+            throw new StudyNotFoundException();
+    }
+
+    private static string Revision(StudySession session) =>
+        (session.LastActivityAtUtc.UtcTicks / 10).ToString(CultureInfo.InvariantCulture);
+
+    private static DateTimeOffset NextActivity(DateTimeOffset previous, DateTimeOffset now)
+    {
+        // PostgreSQL persists timestamps with microsecond precision.
+        var ticks = Math.Max(previous.UtcTicks / 10 + 1, now.UtcTicks / 10) * 10;
+        return new DateTimeOffset(ticks, TimeSpan.Zero);
+    }
+
     private async Task<StudySession> LoadSessionAsync(
         string userId,
         Guid sessionId,
         string deviceId,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool usesRevision = false
     )
     {
         var session =
@@ -1116,7 +1198,14 @@ public sealed class StudyService(
             ?? throw new StudyNotFoundException();
 
         if (session.OwnerDeviceId != deviceId)
+        {
+            if (usesRevision || WantsQuestionPackage)
+                throw new StudyConflictException(
+                    "Bu çalışma başka bir cihazda açık.",
+                    SessionOwnedByAnotherDeviceCode
+                );
             throw new StudyNotFoundException();
+        }
 
         return session;
     }
@@ -1193,9 +1282,13 @@ public sealed class StudyService(
     private async Task<StudySessionResponse> ToResponseAsync(
         string userId,
         StudySession session,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        bool includeRevision = false
     )
     {
+        var includePackage = WantsQuestionPackage;
+        if (includePackage && httpContextAccessor.HttpContext is { } context)
+            context.Response.Headers.CacheControl = "no-store";
         var questions = session.Questions.OrderBy(item => item.Position).ToList();
         var answered = questions.Where(item => item.Outcome is not null).ToList();
         var current = questions.FirstOrDefault(item => item.Outcome is null);
@@ -1259,17 +1352,7 @@ public sealed class StudyService(
                 answered.Count(item => item.Outcome == StudyOutcome.Review),
                 answered.Count(item => item.Outcome == StudyOutcome.Wrong)
             ),
-            current is null
-                ? null
-                : new StudyQuestionResponse(
-                    current.Position,
-                    current.WordId,
-                    current.Dimension,
-                    current.Kind,
-                    current.PromptSnapshot,
-                    current.Options ?? [],
-                    current.IsIntroduction
-                ),
+            current is null ? null : ToQuestionResponse(current),
             new StudySummaryResponse(
                 wordIds.Count(completedWordIds.Contains),
                 answered
@@ -1294,7 +1377,30 @@ public sealed class StudyService(
                         item.IsIntroduction
                     ))
                     .ToList()
-            )
+            ),
+            includeRevision || includePackage ? Revision(session) : null,
+            includePackage
+                ? questions
+                    .Where(item => item.Outcome is null)
+                    .Select(item => new StudyPackagedQuestionResponse(
+                        ToQuestionResponse(item),
+                        item.CorrectAnswerSnapshot,
+                        item.CorrectIndex,
+                        item.AcceptedAnswersSnapshot
+                    ))
+                    .ToList()
+                : null
         );
     }
+
+    private static StudyQuestionResponse ToQuestionResponse(StudySessionQuestion question) =>
+        new(
+            question.Position,
+            question.WordId,
+            question.Dimension,
+            question.Kind,
+            question.PromptSnapshot,
+            question.Options ?? [],
+            question.IsIntroduction
+        );
 }

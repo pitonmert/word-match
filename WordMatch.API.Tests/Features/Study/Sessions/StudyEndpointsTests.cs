@@ -1020,6 +1020,128 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
         Assert.Equal(HttpStatusCode.NotFound, oldOwner.StatusCode);
     }
 
+    [Fact]
+    public async Task QuestionPackageIsOptInAndOnlyTheOwningDeviceCanReadIt()
+    {
+        using var phone = CreateClient();
+        var email = await RegisterAsync(phone);
+        var start = await PostAsync(
+            phone,
+            "/api/study-sessions/continue?questionPackage=1",
+            new { }
+        );
+        var session = await ReadJsonAsync(start);
+        Assert.True(start.Headers.CacheControl?.NoStore);
+        var package = session.GetProperty("questionPackage");
+        Assert.Equal(
+            session.GetProperty("progress").GetProperty("totalCount").GetInt32(),
+            package.GetArrayLength()
+        );
+        Assert.False(string.IsNullOrWhiteSpace(session.GetProperty("revision").GetString()));
+        Assert.True(package[0].TryGetProperty("correctAnswer", out _));
+        Assert.Contains(
+            package.EnumerateArray(),
+            item => item.GetProperty("acceptedAnswers").ValueKind == JsonValueKind.Array
+        );
+
+        var url = $"/api/study-sessions/{session.GetProperty("sessionId").GetGuid()}";
+        var legacy = await phone.GetFromJsonAsync<JsonElement>(url);
+        Assert.False(legacy.TryGetProperty("questionPackage", out _));
+        Assert.False(legacy.TryGetProperty("revision", out _));
+        using var web = CreateClient();
+        await LoginAsync(web, email);
+        using var denied = await web.GetAsync(url + "?questionPackage=1");
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+        Assert.DoesNotContain("questionPackage", await denied.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task RevisionedAnswerAcknowledgesAnIdenticalRetryWithoutApplyingItAgain()
+    {
+        using var phone = CreateClient();
+        await RegisterAsync(phone);
+        var started = await PostAsync(
+            phone,
+            "/api/study-sessions/continue?questionPackage=1",
+            new { }
+        );
+        var session = await ReadJsonAsync(started);
+        var url = $"/api/study-sessions/{session.GetProperty("sessionId").GetGuid()}/answers";
+        var question = session.GetProperty("question");
+        var answer = new
+        {
+            position = question.GetProperty("position").GetInt32(),
+            wordId = question.GetProperty("wordId").GetInt32(),
+            selectedIndex = 0,
+            expectedRevision = session.GetProperty("revision").GetString(),
+        };
+        using var saved = await PostAsync(phone, url, answer);
+        using var replayed = await PostAsync(phone, url, answer);
+        using var changed = await PostAsync(phone, url, answer with { selectedIndex = 1 });
+
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, replayed.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+        var savedSession = (await ReadJsonAsync(saved)).GetProperty("session");
+        var replayedSession = (await ReadJsonAsync(replayed)).GetProperty("session");
+        Assert.Equal(
+            savedSession.GetProperty("revision").GetString(),
+            replayedSession.GetProperty("revision").GetString()
+        );
+        Assert.Equal(
+            1,
+            replayedSession.GetProperty("progress").GetProperty("answeredCount").GetInt32()
+        );
+        Assert.False(replayedSession.TryGetProperty("questionPackage", out _));
+    }
+
+    [Fact]
+    public async Task AnswerAndTakeoverSerializeAndTheOldRevisionCannotWriteAfterTakingBack()
+    {
+        using var phone = CreateClient();
+        var email = await RegisterAsync(phone);
+        var session = await ReadJsonAsync(
+            await PostAsync(phone, "/api/study-sessions/continue?questionPackage=1", new { })
+        );
+        using var web = CreateClient();
+        await LoginAsync(web, email);
+        var url = $"/api/study-sessions/{session.GetProperty("sessionId").GetGuid()}";
+        var question = session.GetProperty("question");
+        var answer = new
+        {
+            position = question.GetProperty("position").GetInt32(),
+            wordId = question.GetProperty("wordId").GetInt32(),
+            expectedRevision = session.GetProperty("revision").GetString(),
+        };
+        var attempt = PostAsync(phone, url + "/answers", answer);
+        var takeover = await PostAsync(web, "/api/study-sessions/takeover", new { });
+        using var original = await attempt;
+        Assert.Contains(original.StatusCode, new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
+        if (takeover.StatusCode == HttpStatusCode.Conflict)
+            takeover = await PostAsync(web, "/api/study-sessions/takeover", new { });
+        Assert.Equal(HttpStatusCode.OK, takeover.StatusCode);
+
+        using var stale = await PostAsync(phone, url + "/answers", answer);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(
+            "study_session_owned_by_another_device",
+            (await ReadJsonAsync(stale)).GetProperty("code").GetString()
+        );
+        using var back = await PostAsync(
+            phone,
+            "/api/study-sessions/takeover?questionPackage=1",
+            new { }
+        );
+        Assert.Equal(HttpStatusCode.OK, back.StatusCode);
+        using var staleAgain = await PostAsync(phone, url + "/answers", answer);
+        Assert.Equal(HttpStatusCode.Conflict, staleAgain.StatusCode);
+        var current = await phone.GetFromJsonAsync<JsonElement>(url);
+        Assert.Equal(
+            original.IsSuccessStatusCode ? 1 : 0,
+            current.GetProperty("progress").GetProperty("answeredCount").GetInt32()
+        );
+    }
+
     private async Task<string> ReadUserIdAsync(string email)
     {
         await using var scope = factory.Services.CreateAsyncScope();

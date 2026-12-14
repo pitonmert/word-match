@@ -15,14 +15,22 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertLessThan(margin.screenPoint.x, reveal.frame.minX)
         margin.tap()
         XCTAssertTrue(app.buttons["study.option.0"].isHittable)
+        let beforeAnswer = try await counts()
+        XCTAssertEqual(beforeAnswer.antiforgeryRequests, 2)
 
         app.buttons["study.option.0"].doubleTap()
         let correctOption = app.descendants(matching: .any)["study.optionResult.0"]
         XCTAssertTrue(correctOption.waitForExistence(timeout: 8))
         XCTAssertEqual(correctOption.value as? String, "Doğru")
+        let afterAnswer = try await counts()
+        XCTAssertEqual(afterAnswer.answers, 1)
+        XCTAssertEqual(afterAnswer.antiforgeryRequests, beforeAnswer.antiforgeryRequests)
+        XCTAssertEqual(afterAnswer.sessionReads, beforeAnswer.sessionReads)
         tap("Sonraki soru", in: app)
         let writtenAnswer = app.textFields["study.writtenAnswer"]
         XCTAssertTrue(writtenAnswer.waitForExistence(timeout: 8))
+        let afterAdvance = try await counts()
+        XCTAssertEqual(afterAdvance, afterAnswer)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.typeText("draft")
         XCTAssertTrue(app.buttons["Cevabı gönder"].isHittable)
@@ -58,6 +66,65 @@ final class StudyFlowTests: XCTestCase {
         let state = try await counts()
         XCTAssertEqual(state.answers, 3)
         XCTAssertEqual(state.releases, 1)
+        XCTAssertEqual(state.antiforgeryRequests, beforeAnswer.antiforgeryRequests)
+        XCTAssertEqual(state.antiforgeryRejections, 0)
+    }
+
+    @MainActor
+    func testPackagedQuestionsAdvanceOfflineAndQueueSurvivesRelaunch() async throws {
+        let app = try await signIn(scenario: "queued")
+        tap("Başla", in: app)
+        app.buttons["study.option.0"].doubleTap()
+        let choice = app.descendants(matching: .any)["study.optionResult.0"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        XCTAssertEqual(choice.value as? String, "Doğru")
+        tap("Sonraki soru", in: app)
+        let field = app.textFields["study.writtenAnswer"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.typeText("EXPLAIN")
+        tap("Cevabı gönder", in: app)
+        tap("Sonuçları gör", in: app)
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "2 cevap")
+        let pending = app.staticTexts["Cevaplar eşitleniyor…"]
+        XCTAssertTrue(pending.exists)
+        let offline = try await counts()
+        XCTAssertEqual(offline.answers, 0)
+
+        app.terminate()
+        app.launch()
+        tap("Devam et", in: app)
+        XCTAssertTrue(pending.waitForExistence(timeout: 6))
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "2 cevap")
+        _ = try await fixture("reconnect", method: "POST")
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 15))
+        XCTAssertEqual(app.buttons["study.results.Correct"].value as? String, "2 cevap")
+        let synced = try await counts()
+        XCTAssertEqual(synced.answers, 2)
+    }
+
+    @MainActor
+    func testRejectedAntiforgeryTokenRefreshesBeforeSavingAnswer() async throws {
+        let app = try await signIn(scenario: "study")
+        tap("Başla", in: app)
+        XCTAssertTrue(app.buttons["study.option.0"].waitForExistence(timeout: 8))
+        let start = try await counts()
+        _ = try await fixture("invalidate-antiforgery", method: "POST")
+
+        tap("study.option.0", in: app)
+        XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 8))
+        let refreshed = try await counts()
+        XCTAssertEqual(refreshed.antiforgeryRequests, start.antiforgeryRequests + 1)
+        XCTAssertEqual(refreshed.antiforgeryRejections, 1)
+        XCTAssertEqual(refreshed.answers, 1)
+        XCTAssertEqual(refreshed.sessionReads, start.sessionReads)
+
+        tap("Sonraki soru", in: app)
+        tap("Cevabı göster", in: app)
+        XCTAssertTrue(app.buttons["Sonuçları gör"].waitForExistence(timeout: 8))
+        let finished = try await counts()
+        XCTAssertEqual(finished.antiforgeryRequests, refreshed.antiforgeryRequests)
+        XCTAssertEqual(finished.antiforgeryRejections, 1)
+        XCTAssertEqual(finished.answers, 2)
     }
 
     @MainActor
@@ -378,9 +445,12 @@ final class StudyFlowTests: XCTestCase {
         return data
     }
 
-    private struct Counts: Decodable {
+    private struct Counts: Decodable, Equatable {
         let answers: Int
         let takeovers: Int
         let releases: Int
+        let sessionReads: Int
+        let antiforgeryRequests: Int
+        let antiforgeryRejections: Int
     }
 }

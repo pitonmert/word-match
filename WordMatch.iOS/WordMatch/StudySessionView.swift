@@ -14,6 +14,7 @@ struct StudySessionView: View {
     init(
         session: StudySession,
         client: APIClient,
+        answerQueue: StudyAnswerQueue,
         onClose: @escaping () -> Void,
         onSessionExpired: @escaping () -> Void
     ) {
@@ -21,6 +22,7 @@ struct StudySessionView: View {
         _model = State(initialValue: StudySessionModel(
             session: session,
             client: client,
+            answerQueue: answerQueue,
             onClose: onClose,
             onSessionExpired: onSessionExpired
         ))
@@ -47,11 +49,20 @@ struct StudySessionView: View {
                                     .disabled(model.operationInProgress)
                             }
                         }
+                        if model.hasPendingAnswers, model.queueIssue == .access, let access {
+                            CloudflareSignInButton(access: access, onSuccess: model.requestSync)
+                        } else if model.hasPendingAnswers, model.queueIssue == .storage {
+                            Button("Cevapları yeniden eşitle", action: model.requestSync)
+                                .secondaryAction()
+                        }
 
                         Group {
                             if model.isShowingResults {
                                 StudyResultsView(session: model.session)
                                     .id(model.session.id)
+                                if model.hasPendingAnswers {
+                                    Text("Cevaplar eşitleniyor…").font(.footnote).foregroundStyle(MatchTheme.muted)
+                                }
                             } else if let question = model.displayedQuestion {
                                 questionContent(question)
                             } else {
@@ -101,6 +112,7 @@ struct StudySessionView: View {
                 }
             }
             Button("Ertele", action: model.deferWriting)
+                .disabled(model.hasPendingAnswers)
         } message: {
             Text("Bu çalışma sonuçlanır. Yazma soruları 10 dakika sonra yeniden açılır.")
         }
@@ -351,6 +363,7 @@ struct StudySessionView: View {
                     .contentShape(Rectangle())
             }
             .secondaryAction(muted: true)
+            .disabled(model.hasPendingAnswers)
         }
     }
 

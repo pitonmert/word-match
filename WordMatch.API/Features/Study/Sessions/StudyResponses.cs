@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using WordMatch.API.Features.Words;
 
 namespace WordMatch.API.Features.Study;
@@ -48,6 +49,13 @@ public sealed record StudyQuestionResponse(
     bool IsIntroduction
 );
 
+public sealed record StudyPackagedQuestionResponse(
+    StudyQuestionResponse Question,
+    string CorrectAnswer,
+    int? CorrectIndex,
+    string[]? AcceptedAnswers
+);
+
 public sealed record StudyProgressResponse(
     int AnsweredCount,
     int TotalCount,
@@ -83,7 +91,10 @@ public sealed record StudySessionResponse(
     StudyTopicResponse? Topic,
     StudyProgressResponse Progress,
     StudyQuestionResponse? Question,
-    StudySummaryResponse Summary
+    StudySummaryResponse Summary,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Revision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<StudyPackagedQuestionResponse>? QuestionPackage = null
 );
 
 public sealed record StudyAnswerResponse(

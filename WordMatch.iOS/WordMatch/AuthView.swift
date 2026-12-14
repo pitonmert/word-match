@@ -17,7 +17,7 @@ struct AuthView: View {
             if case .signedIn(let user) = state {
                 StudyHomeView(
                     client: client,
-                    username: user.username,
+                    user: user,
                     isSigningOut: isSubmitting,
                     onSignOut: signOut,
                     onSessionExpired: {

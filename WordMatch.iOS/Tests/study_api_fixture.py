@@ -4,6 +4,8 @@ import json
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import time
+from urllib.parse import urlsplit
+from uuid import uuid4
 
 USER = {"userId": "fixture", "email": "fixture@example.test", "username": "fixture"}
 TOPIC = {
@@ -26,11 +28,15 @@ class StudyFixture:
         self.signed_in = False
         self.token_number = 0
         self.token = None
+        self.antiforgery_rejections = 0
         self.answer_requests = 0
+        self.session_reads = 0
         self.takeover_requests = 0
         self.release_requests = 0
         self.missed_read = False
         self.unavailable = False
+        self.answers_offline = scenario == "queued"
+        self.last_receipt = None
         self.foreign = scenario == "takeover"
         self.next_work = "Topic"
         self.start("Topic" if self.foreign else None)
@@ -38,6 +44,8 @@ class StudyFixture:
     def start(self, mode):
         self.mode = mode
         self.session_id = REVIEW_ID if mode == "Review" else TOPIC_ID
+        if self.scenario == "queued":
+            self.session_id = str(uuid4())
         self.completed = False
         self.results = []
         if mode == "Review" or self.scenario in ("retry", "takeover"):
@@ -76,8 +84,9 @@ class StudyFixture:
             "nextAction": action, "levels": [{"level": "A1", "topics": [TOPIC]}],
         }
 
-    def question(self):
-        index = len(self.results)
+    def question(self, index=None):
+        if index is None:
+            index = len(self.results)
         prompt, correct, options = self.questions[index]
         question = {
             "position": index, "wordId": index + 1,
@@ -90,7 +99,7 @@ class StudyFixture:
     def snapshot(self):
         counts = {name: sum(result["outcome"] == outcome for result in self.results)
                   for name, outcome in (("correctCount", "Correct"), ("reviewCount", "Review"), ("wrongCount", "Wrong"))}
-        return {
+        session = {
             "sessionId": self.session_id, "mode": self.mode,
             "status": "Completed" if self.completed else "Active",
             "topic": TOPIC if self.mode == "Topic" else None,
@@ -101,8 +110,27 @@ class StudyFixture:
                         "strengthenedWordCount": 0, "nextReviewAtUtc": None, "topicCompleted": False,
                         "reviewQuestionCount": 0},
         }
+        if self.scenario == "queued":
+            session["revision"] = str(len(self.results))
+            session["questionPackage"] = []
+            for index in range(len(self.results), len(self.questions)):
+                question, correct = self.question(index)
+                options = question["options"]
+                session["questionPackage"].append({
+                    "question": question, "correctAnswer": correct,
+                    "correctIndex": options.index(correct) if options else None,
+                    "acceptedAnswers": None if options else [correct],
+                })
+        return session
 
     def answer(self, payload):
+        if self.scenario == "queued":
+            if self.answers_offline:
+                return 503, {}
+            if self.last_receipt and payload == self.last_receipt[0]:
+                return 200, self.last_receipt[1]
+            if payload.get("expectedRevision") != str(len(self.results)):
+                return 409, {"code": "study_session_changed"}
         self.answer_requests += 1
         if self.completed:
             return 409, {"message": "Soru artık açık değil."}
@@ -114,15 +142,22 @@ class StudyFixture:
             return 503, {}
         index, written = payload.get("selectedIndex"), payload.get("writtenAnswer")
         selected = question["options"][index] if index is not None else written
-        outcome = "Review" if selected is None else "Correct" if selected == correct else "Wrong"
+        matches = selected == correct or (written is not None and " ".join(written.split()).lower() == correct)
+        outcome = "Review" if selected is None else "Correct" if matches else "Wrong"
         self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
                              "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": True})
         self.completed = len(self.results) == len(self.questions)
         if self.scenario == "retry":
             return 503, {}
-        return 200, {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
-                     "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
-                     "isComplete": self.completed, "session": self.snapshot()}
+        receipt = {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
+                   "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
+                   "isComplete": self.completed, "session": self.snapshot()}
+        if self.scenario == "queued":
+            receipt["session"].pop("questionPackage")
+            self.last_receipt = (payload, receipt)
+            if self.answer_requests == 1:
+                return 503, {}
+        return 200, receipt
 
 
 fixture = StudyFixture()
@@ -130,6 +165,10 @@ fixture.reset("study")
 
 
 class Handler(BaseHTTPRequestHandler):
+    @property
+    def route(self):
+        return urlsplit(self.path).path
+
     def reply(self, status, body=None, cookie=None):
         data = json.dumps(body).encode() if body is not None else b""
         self.send_response(status)
@@ -145,23 +184,26 @@ class Handler(BaseHTTPRequestHandler):
         return fixture.signed_in and AUTH_COOKIE in cookies
 
     def do_GET(self):
-        if self.path == "/__test/state":
+        if self.route == "/__test/state":
             self.reply(200, {"answers": fixture.answer_requests, "takeovers": fixture.takeover_requests,
-                             "releases": fixture.release_requests})
-        elif self.path == "/api/auth/antiforgery":
+                             "releases": fixture.release_requests, "sessionReads": fixture.session_reads,
+                             "antiforgeryRequests": fixture.token_number,
+                             "antiforgeryRejections": fixture.antiforgery_rejections})
+        elif self.route == "/api/auth/antiforgery":
             fixture.token_number += 1
             fixture.token = f"fixture-token-{fixture.token_number}"
             self.reply(200, {"token": fixture.token})
         elif not self.is_signed_in():
             self.reply(401)
-        elif self.path == "/api/auth/session":
+        elif self.route == "/api/auth/session":
             self.reply(200, USER)
-        elif self.path == "/api/study":
+        elif self.route == "/api/study":
             if fixture.unavailable:
                 self.reply(503)
             else:
                 self.reply(200, fixture.overview())
-        elif self.path.lower() == f"/api/study-sessions/{fixture.session_id}" and fixture.mode and not fixture.foreign:
+        elif self.route.lower() == f"/api/study-sessions/{fixture.session_id}" and fixture.mode and not fixture.foreign:
+            fixture.session_reads += 1
             if fixture.missed_read:
                 fixture.missed_read = False
                 self.reply(503)
@@ -173,31 +215,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         size = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(size)) if size else {}
-        if self.path == "/__test/reset":
+        if self.route == "/__test/reset":
             fixture.reset(body["scenario"])
             return self.reply(204)
-        if self.path == "/__test/owner":
+        if self.route == "/__test/owner":
             fixture.foreign = True
             return self.reply(204)
-        if self.path == "/__test/expire":
+        if self.route == "/__test/expire":
             fixture.signed_in = False
+            fixture.token = None
             return self.reply(204)
-        if self.path == "/__test/reconnect":
+        if self.route == "/__test/invalidate-antiforgery":
+            fixture.token = None
+            return self.reply(204)
+        if self.route == "/__test/reconnect":
             fixture.unavailable = False
+            fixture.answers_offline = False
             return self.reply(204)
         if not self.validate_token():
             return
-        if self.path == "/api/auth/login":
+        if self.route == "/api/auth/login":
             if body != {"identifier": "fixture", "password": "fixture-password"}:
                 return self.reply(401)
             fixture.signed_in = True
+            fixture.token = None
             expires = formatdate(time() + 3600, usegmt=True)
             return self.reply(200, USER, f"{AUTH_COOKIE}; Path=/; HttpOnly; Expires={expires}")
         if not self.is_signed_in():
             return self.reply(401)
         root = "/api/study-sessions"
         current = f"{root}/{fixture.session_id}"
-        path = self.path.lower().rstrip("/")
+        path = self.route.lower().rstrip("/")
         if path == f"{root}/takeover" and fixture.mode:
             fixture.foreign = False
             fixture.takeover_requests += 1
@@ -234,7 +282,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self.is_signed_in():
             return self.reply(401)
-        if self.path.lower() != f"/api/study-sessions/{fixture.session_id}" or not fixture.completed:
+        if self.route.lower() != f"/api/study-sessions/{fixture.session_id}" or not fixture.completed:
             return self.reply(404)
         if fixture.scenario == "offline-results":
             fixture.unavailable = True
@@ -245,9 +293,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(503 if fixture.scenario == "restore" else 204)
 
     def validate_token(self):
-        token, fixture.token = fixture.token, None
-        if token is None or token != self.headers.get("X-XSRF-TOKEN"):
-            self.reply(400)
+        if fixture.token is None or fixture.token != self.headers.get("X-XSRF-TOKEN"):
+            fixture.antiforgery_rejections += 1
+            self.reply(400, {"message": "İstek doğrulama anahtarı eksik veya geçersiz."})
             return False
         return True
 

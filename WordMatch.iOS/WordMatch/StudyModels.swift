@@ -29,7 +29,7 @@ struct StudyNextAction: Decodable, Sendable {
     }
 }
 
-struct StudyTopic: Decodable, Sendable {
+struct StudyTopic: Codable, Sendable {
     let level: String
     let topic: String
     let introducedWordCount: Int
@@ -72,7 +72,7 @@ struct StudyTopic: Decodable, Sendable {
     ]
 }
 
-struct StudySession: Decodable, Identifiable, Sendable {
+struct StudySession: Codable, Identifiable, Sendable {
     let sessionId: UUID
     let status: Status
     let mode: Mode
@@ -80,6 +80,8 @@ struct StudySession: Decodable, Identifiable, Sendable {
     let progress: Progress
     let question: StudyQuestion?
     let summary: StudySummary
+    let revision: String?
+    let questionPackage: [StudyPackagedQuestion]?
 
     var id: UUID { sessionId }
 
@@ -88,7 +90,7 @@ struct StudySession: Decodable, Identifiable, Sendable {
         return "\(topic.level) · \(topic.title)"
     }
 
-    enum Status: String, Decodable, Sendable {
+    enum Status: String, Codable, Sendable {
         case active = "Active"
         case completed = "Completed"
         case abandoned = "Abandoned"
@@ -99,7 +101,7 @@ struct StudySession: Decodable, Identifiable, Sendable {
         case review = "Review"
     }
 
-    struct Progress: Decodable, Sendable {
+    struct Progress: Codable, Sendable {
         let answeredCount: Int
         let totalCount: Int
         let correctCount: Int
@@ -116,7 +118,7 @@ struct StudySession: Decodable, Identifiable, Sendable {
     }
 }
 
-struct StudyQuestion: Decodable, Sendable {
+struct StudyQuestion: Codable, Sendable {
     let position: Int
     let wordId: Int
     let dimension: StudyDimension
@@ -124,7 +126,7 @@ struct StudyQuestion: Decodable, Sendable {
     let prompt: String
     let options: [String]
 
-    enum Kind: String, Decodable, Sendable {
+    enum Kind: String, Codable, Sendable {
         case multipleChoice = "MultipleChoice"
         case written = "Written"
     }
@@ -150,7 +152,7 @@ enum StudyDimension: String, Codable, Sendable {
     }
 }
 
-enum StudyOutcome: String, Decodable, CaseIterable, Sendable {
+enum StudyOutcome: String, Codable, CaseIterable, Sendable {
     case correct = "Correct"
     case review = "Review"
     case wrong = "Wrong"
@@ -173,16 +175,52 @@ struct StudyAnswer: Decodable, Sendable {
     let session: StudySession
 }
 
-struct StudySummary: Decodable, Sendable {
+struct StudySummary: Codable, Sendable {
     let canContinue: Bool
     let results: [Result]
 
-    struct Result: Decodable, Sendable {
+    struct Result: Codable, Sendable {
         let wordId: Int
         let dimension: StudyDimension
         let prompt: String
         let correctAnswer: String
         let selectedAnswer: String?
         let outcome: StudyOutcome
+    }
+}
+
+struct StudyPackagedQuestion: Codable, Sendable {
+    let question: StudyQuestion
+    let correctAnswer: String
+    let correctIndex: Int?
+    let acceptedAnswers: [String]?
+
+    func result(selectedIndex: Int?, writtenAnswer: String?) -> StudySummary.Result {
+        let selectedAnswer = selectedIndex.map { question.options[$0] } ?? writtenAnswer
+        let outcome: StudyOutcome
+        if let selectedIndex {
+            outcome = selectedIndex == correctIndex ? .correct : .wrong
+        } else if let writtenAnswer {
+            let normalized = Self.normalized(writtenAnswer)
+            outcome = acceptedAnswers?.contains { Self.normalized($0) == normalized } == true ? .correct : .wrong
+        } else {
+            outcome = .review
+        }
+        return StudySummary.Result(
+            wordId: question.wordId, dimension: question.dimension, prompt: question.prompt,
+            correctAnswer: correctAnswer, selectedAnswer: selectedAnswer, outcome: outcome
+        )
+    }
+
+    private static func normalized(_ value: String) -> String {
+        let canonical = value.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .precomposedStringWithCanonicalMapping
+        // Ordinal case matching uses simple mappings, without expanding letters into multiple scalars.
+        return String(String.UnicodeScalarView(canonical.unicodeScalars.map { scalar in
+            let uppercase = scalar.properties.uppercaseMapping.unicodeScalars
+            guard uppercase.count == 1, let mapped = uppercase.first,
+                  scalar.isASCII == mapped.isASCII else { return scalar }
+            return mapped
+        }))
     }
 }
