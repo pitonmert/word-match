@@ -17,7 +17,8 @@ public sealed class StudySessionQuestionConfiguration
                 item.WordId,
                 item.Dimension,
             })
-            .IsUnique();
+            .IsUnique()
+            .HasFilter("NOT \"IsRetry\"");
         builder.Property(item => item.Dimension).HasConversion<string>();
         builder.Property(item => item.Kind).HasConversion<string>();
         builder.Property(item => item.Options).HasColumnType("text[]");

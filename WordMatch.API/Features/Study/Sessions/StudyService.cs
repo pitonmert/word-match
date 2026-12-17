@@ -23,6 +23,9 @@ public sealed class StudyService(
     private bool WantsQuestionPackage =>
         httpContextAccessor.HttpContext?.Request.Query["questionPackage"].ToString() == "1";
 
+    private bool WantsEndOfSessionRetry =>
+        httpContextAccessor.HttpContext?.Request.Query["endOfSessionRetry"].ToString() == "1";
+
     private string GetCurrentDeviceId() =>
         httpContextAccessor.HttpContext is { } context
             ? devices.GetOrCreateDeviceId(context)
@@ -602,6 +605,59 @@ public sealed class StudyService(
         question.SelectedText = normalizedAnswer;
         question.AnsweredAtUtc = activity;
 
+        if (session.FirstRoundQuestionCount is not int firstRoundCount
+            || question.Position < firstRoundCount)
+        {
+            await RecordProgressAsync(userId, question, outcome, now, cancellationToken);
+        }
+
+        if (session.FirstRoundQuestionCount is not null && outcome != StudyOutcome.Correct)
+        {
+            db.StudySessionQuestions.Add(new StudySessionQuestion
+            {
+                StudySession = session,
+                Position = session.Questions.Max(item => item.Position) + 1,
+                WordId = question.WordId,
+                Dimension = question.Dimension,
+                Kind = question.Kind,
+                EnglishSnapshot = question.EnglishSnapshot,
+                PromptSnapshot = question.PromptSnapshot,
+                CorrectAnswerSnapshot = question.CorrectAnswerSnapshot,
+                Options = question.Options,
+                CorrectIndex = question.CorrectIndex,
+                AcceptedAnswersSnapshot = question.AcceptedAnswersSnapshot,
+                IsRetry = true,
+            });
+        }
+
+        session.LastActivityAtUtc = activity;
+        if (session.Questions.All(item => item.Outcome is not null))
+        {
+            session.Status = StudySessionStatus.Completed;
+            session.CompletedAtUtc = now;
+            session.ContinuationReservedAtUtc = now;
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        var response = await ToAnswerResponseAsync(
+            userId,
+            session,
+            question,
+            usesRevision,
+            cancellationToken
+        );
+        await transaction.CommitAsync(cancellationToken);
+        return response;
+    }
+
+    private async Task RecordProgressAsync(
+        string userId,
+        StudySessionQuestion question,
+        StudyOutcome outcome,
+        DateTimeOffset now,
+        CancellationToken cancellationToken
+    )
+    {
         var existingMastery = await db.UserWordMastery.SingleOrDefaultAsync(
             item =>
                 item.UserId == userId
@@ -637,25 +693,6 @@ public sealed class StudyService(
         }
 
         MasteryScheduler.Apply(existingMastery, outcome, now);
-
-        session.LastActivityAtUtc = activity;
-        if (session.Questions.All(item => item.Outcome is not null))
-        {
-            session.Status = StudySessionStatus.Completed;
-            session.CompletedAtUtc = now;
-            session.ContinuationReservedAtUtc = now;
-        }
-
-        await db.SaveChangesAsync(cancellationToken);
-        var response = await ToAnswerResponseAsync(
-            userId,
-            session,
-            question,
-            usesRevision,
-            cancellationToken
-        );
-        await transaction.CommitAsync(cancellationToken);
-        return response;
     }
 
     private async Task<StudyAnswerResponse> ToAnswerResponseAsync(
@@ -698,6 +735,8 @@ public sealed class StudyService(
         );
         if (session.Status != StudySessionStatus.Active)
             throw new StudyConflictException("Bu Study oturumu etkin değil.");
+        if (session.FirstRoundQuestionCount is not null)
+            throw new StudyConflictException("Daha sonra kaldığın yerden devam etmek için oturumu kapat.");
 
         var now = timeProvider.GetUtcNow();
         var pause = await db.UserStudySkillPauses.SingleOrDefaultAsync(
@@ -1099,6 +1138,8 @@ public sealed class StudyService(
         CancellationToken cancellationToken
     )
     {
+        if (WantsEndOfSessionRetry)
+            session.FirstRoundQuestionCount = session.Questions.Count;
         db.StudySessions.Add(session);
         try
         {
@@ -1286,7 +1327,8 @@ public sealed class StudyService(
         bool includeRevision = false
     )
     {
-        var includePackage = WantsQuestionPackage;
+        var includePackage =
+            WantsQuestionPackage && (session.FirstRoundQuestionCount is null || WantsEndOfSessionRetry);
         if (includePackage && httpContextAccessor.HttpContext is { } context)
             context.Response.Headers.CacheControl = "no-store";
         var questions = session.Questions.OrderBy(item => item.Position).ToList();
@@ -1389,7 +1431,8 @@ public sealed class StudyService(
                         item.AcceptedAnswersSnapshot
                     ))
                     .ToList()
-                : null
+                : null,
+            session.FirstRoundQuestionCount
         );
     }
 

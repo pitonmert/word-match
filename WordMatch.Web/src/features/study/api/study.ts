@@ -94,6 +94,7 @@ export const studySessionSchema = z.object({
   mode: studySessionModeSchema,
   topic: studyTopicSchema.nullable(),
   progress: studyProgressSchema,
+  firstRoundQuestionCount: z.number().int().positive().optional(),
   question: studyQuestionSchema.nullable(),
   summary: studySummarySchema,
 });

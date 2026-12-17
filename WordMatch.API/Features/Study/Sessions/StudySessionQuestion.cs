@@ -28,6 +28,8 @@ public class StudySessionQuestion
 
     public bool IsIntroduction { get; set; }
 
+    public bool IsRetry { get; set; }
+
     public int? SelectedIndex { get; set; }
 
     public string? SelectedText { get; set; }

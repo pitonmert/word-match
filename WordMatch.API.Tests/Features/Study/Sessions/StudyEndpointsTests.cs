@@ -1096,6 +1096,98 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
+    public async Task FailedQuestionsRemainInAnOptedInSessionAcrossRetriesAndTakeover()
+    {
+        using var phone = CreateClient();
+        var email = await RegisterAsync(phone);
+        const string options = "?questionPackage=1&endOfSessionRetry=1";
+        using var start = await PostAsync(phone, "/api/study-sessions/continue" + options, new { });
+        var session = await ReadJsonAsync(start);
+        var firstRoundCount = session.GetProperty("firstRoundQuestionCount").GetInt32();
+        Assert.True(firstRoundCount >= 2);
+        var id = session.GetProperty("sessionId").GetGuid();
+        var url = $"/api/study-sessions/{id}";
+        var initialWordIds = new List<int>();
+
+        for (var position = 0; position < firstRoundCount; position++)
+        {
+            var packaged = session.GetProperty("questionPackage")[0];
+            var question = packaged.GetProperty("question");
+            var wordId = question.GetProperty("wordId").GetInt32();
+            Assert.Equal(position, question.GetProperty("position").GetInt32());
+            if (position < 2)
+                initialWordIds.Add(wordId);
+            var correctIndex = packaged.GetProperty("correctIndex");
+            var correctChoice = correctIndex.ValueKind == JsonValueKind.Number
+                ? correctIndex.GetInt32()
+                : (int?)null;
+            var answer = new
+            {
+                position,
+                wordId,
+                selectedIndex = position == 1 ? null : position == 0 && correctChoice is int choice
+                    ? (choice + 1) % question.GetProperty("options").GetArrayLength() : correctChoice,
+                writtenAnswer = correctChoice is not null || position == 1 ? null : position == 0
+                    ? "definitely an incorrect answer" : packaged.GetProperty("acceptedAnswers")[0].GetString(),
+                expectedRevision = session.GetProperty("revision").GetString(),
+            };
+            using var response = await PostAsync(phone, url + "/answers" + options, answer);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var receipt = await ReadJsonAsync(response);
+            Assert.Equal(position switch { 0 => "Wrong", 1 => "Review", _ => "Correct" },
+                receipt.GetProperty("outcome").GetString());
+            session = receipt.GetProperty("session");
+            if (position == 0)
+            {
+                using var replay = await PostAsync(phone, url + "/answers" + options, answer);
+                Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+                Assert.Equal(session.GetRawText(), (await ReadJsonAsync(replay)).GetProperty("session").GetRawText());
+            }
+        }
+
+        Assert.Equal("Active", session.GetProperty("status").GetString());
+        var package = session.GetProperty("questionPackage");
+        Assert.Equal(initialWordIds, package.EnumerateArray().Select(item =>
+            item.GetProperty("question").GetProperty("wordId").GetInt32()));
+        using var web = CreateClient();
+        await LoginAsync(web, email);
+        using var takeover = await PostAsync(web, "/api/study-sessions/takeover", new { });
+        Assert.Equal(HttpStatusCode.OK, takeover.StatusCode);
+        var webSession = await ReadJsonAsync(takeover);
+        Assert.False(webSession.TryGetProperty("questionPackage", out _));
+        Assert.Equal(firstRoundCount, webSession.GetProperty("question").GetProperty("position").GetInt32());
+        using var denied = await phone.GetAsync(url + options);
+        Assert.Equal(HttpStatusCode.Conflict, denied.StatusCode);
+
+        var firstRetry = package[0].GetProperty("question");
+        using var failedRetry = await PostAsync(web, url + "/answers", new
+        {
+            position = firstRoundCount,
+            wordId = firstRetry.GetProperty("wordId").GetInt32(),
+        });
+        var remaining = (await ReadJsonAsync(failedRetry)).GetProperty("session");
+        Assert.Equal("Active", remaining.GetProperty("status").GetString());
+        Assert.Equal(firstRoundCount + 1, remaining.GetProperty("question").GetProperty("position").GetInt32());
+
+        foreach (var packaged in new[] { package[1], package[0] })
+        {
+            var question = remaining.GetProperty("question");
+            var correct = packaged.GetProperty("correctIndex");
+            using var response = await PostAsync(web, url + "/answers", new
+            {
+                position = question.GetProperty("position").GetInt32(),
+                wordId = question.GetProperty("wordId").GetInt32(),
+                selectedIndex = correct.ValueKind == JsonValueKind.Number ? correct.GetInt32() : (int?)null,
+                writtenAnswer = correct.ValueKind == JsonValueKind.Number ? null
+                    : packaged.GetProperty("acceptedAnswers")[0].GetString(),
+            });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            remaining = (await ReadJsonAsync(response)).GetProperty("session");
+        }
+        Assert.Equal("Completed", remaining.GetProperty("status").GetString());
+    }
+
+    [Fact]
     public async Task AnswerAndTakeoverSerializeAndTheOldRevisionCannotWriteAfterTakingBack()
     {
         using var phone = CreateClient();

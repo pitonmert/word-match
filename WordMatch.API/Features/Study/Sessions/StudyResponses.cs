@@ -94,7 +94,9 @@ public sealed record StudySessionResponse(
     StudySummaryResponse Summary,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Revision = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        IReadOnlyList<StudyPackagedQuestionResponse>? QuestionPackage = null
+        IReadOnlyList<StudyPackagedQuestionResponse>? QuestionPackage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        int? FirstRoundQuestionCount = null
 );
 
 public sealed record StudyAnswerResponse(

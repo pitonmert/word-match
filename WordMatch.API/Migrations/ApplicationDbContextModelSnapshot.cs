@@ -17,7 +17,7 @@ namespace WordMatch.API.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "10.0.11")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -314,6 +314,9 @@ namespace WordMatch.API.Migrations
                     b.Property<int?>("CurriculumTopicId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("FirstRoundQuestionCount")
+                        .HasColumnType("integer");
+
                     b.Property<DateTimeOffset>("LastActivityAtUtc")
                         .HasColumnType("timestamp with time zone");
 
@@ -394,6 +397,9 @@ namespace WordMatch.API.Migrations
                     b.Property<bool>("IsIntroduction")
                         .HasColumnType("boolean");
 
+                    b.Property<bool>("IsRetry")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Kind")
                         .IsRequired()
                         .HasColumnType("text");
@@ -422,7 +428,8 @@ namespace WordMatch.API.Migrations
                     b.HasIndex("WordId");
 
                     b.HasIndex("StudySessionId", "WordId", "Dimension")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("NOT \"IsRetry\"");
 
                     b.ToTable("StudySessionQuestions", null, t =>
                         {

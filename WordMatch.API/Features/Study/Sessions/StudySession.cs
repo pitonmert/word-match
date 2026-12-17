@@ -26,6 +26,8 @@ public class StudySession
 
     public DateTimeOffset? ContinuationReservedAtUtc { get; set; }
 
+    public int? FirstRoundQuestionCount { get; set; }
+
     public ApplicationUser User { get; set; } = null!;
 
     public CurriculumTopic? CurriculumTopic { get; set; }

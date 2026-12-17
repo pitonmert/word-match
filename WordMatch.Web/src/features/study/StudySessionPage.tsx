@@ -132,7 +132,10 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
   const isLastQuestion = Boolean(study.answer?.isComplete);
   const isWrittenQuestion = question.kind === "Written";
   const isDeferringSkill = study.deferral !== null;
-  const canDeferCurrentSkill = !hasAnswered && study.phase === "answering";
+  const canDeferCurrentSkill =
+    session.firstRoundQuestionCount === undefined &&
+    !hasAnswered &&
+    study.phase === "answering";
   const shouldAutomaticallyAdvance = answerOutcome === "Correct";
   const resultGroups = toStudyResultGroups(displaySession.summary);
 
