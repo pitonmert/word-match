@@ -51,7 +51,7 @@ final class StudySessionModel {
     }
 
     var isBlocked: Bool {
-        operationInProgress || needsSync
+        operationInProgress || needsSync || queueIssue == .conflict
     }
 
     func updateDraft(_ value: String) {
@@ -71,6 +71,7 @@ final class StudySessionModel {
     func submit(_ question: StudyQuestion, selectedIndex: Int? = nil, writtenAnswer: String? = nil) {
         guard !isBlocked, question.matches(currentQuestion) else { return }
         if let writtenAnswer, writtenAnswer.isEmpty { return }
+        let submittedDraft = writtenAnswer.map { $0 == trimmedDraft ? draft : $0 }
         if answerQueue.owns(session.id) {
             do {
                 let (packaged, result) = try answerQueue.append(
@@ -80,7 +81,7 @@ final class StudySessionModel {
                 errorMessage = nil
                 feedback = Feedback(
                     question: question, outcome: result.outcome,
-                    correctAnswer: result.correctAnswer, selectedAnswer: result.selectedAnswer,
+                    correctAnswer: result.correctAnswer, selectedAnswer: submittedDraft ?? result.selectedAnswer,
                     correctIndex: packaged.correctIndex, selectedIndex: selectedIndex
                 )
             } catch {
@@ -88,7 +89,7 @@ final class StudySessionModel {
             }
             return
         }
-        mutate(syncIntent: .answer(question)) { [self] in
+        mutate(syncIntent: .answer(question, submittedDraft: submittedDraft)) { [self] in
             let answer = try await client.answer(
                 sessionID: session.id,
                 question: question,
@@ -101,7 +102,7 @@ final class StudySessionModel {
             try apply(answer.session)
             feedback = Feedback(
                 question: question, outcome: answer.outcome,
-                correctAnswer: answer.correctAnswer, selectedAnswer: selected,
+                correctAnswer: answer.correctAnswer, selectedAnswer: submittedDraft ?? selected,
                 correctIndex: answer.correctIndex ?? question.options.firstIndex(of: answer.correctAnswer),
                 selectedIndex: answer.selectedIndex
             )
@@ -109,7 +110,8 @@ final class StudySessionModel {
     }
 
     func deferWriting() {
-        guard !hasPendingAnswers, currentQuestion?.dimension == .writtenRecall else { return }
+        guard session.firstRoundQuestionCount == nil, !hasPendingAnswers,
+              currentQuestion?.dimension == .writtenRecall else { return }
         mutate { [self] in
             try apply(await client.deferSkill(sessionID: session.id, dimension: .writtenRecall))
         }
@@ -190,7 +192,7 @@ final class StudySessionModel {
                 errorMessage = mutationError
             } else {
                 try apply(updated)
-                if case .answer(let question) = intent,
+                if case .answer(let question, let submittedDraft) = intent,
                     updated.id == previous.id,
                     updated.progress.answeredCount == previous.progress.answeredCount + 1,
                     let result = updated.summary.results.last,
@@ -198,7 +200,7 @@ final class StudySessionModel {
                 {
                     feedback = Feedback(
                         question: question, outcome: result.outcome,
-                        correctAnswer: result.correctAnswer, selectedAnswer: result.selectedAnswer,
+                        correctAnswer: result.correctAnswer, selectedAnswer: submittedDraft ?? result.selectedAnswer,
                         correctIndex: question.options.firstIndex(of: result.correctAnswer),
                         selectedIndex: result.selectedAnswer.flatMap { question.options.firstIndex(of: $0) }
                     )
@@ -264,7 +266,7 @@ final class StudySessionModel {
 
     private enum SyncIntent {
         case resume
-        case answer(StudyQuestion)
+        case answer(StudyQuestion, submittedDraft: String?)
         case leavingResults
     }
 
@@ -275,6 +277,13 @@ final class StudySessionModel {
         let selectedAnswer: String?
         let correctIndex: Int?
         let selectedIndex: Int?
+
+        var showsWrittenCorrections: Bool {
+            guard outcome == .correct, let selectedAnswer else { return true }
+            let entered = selectedAnswer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            let accepted = correctAnswer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return entered.caseInsensitiveCompare(accepted) != .orderedSame
+        }
 
         func optionOutcome(at index: Int) -> StudyOutcome? {
             if index == correctIndex { return outcome == .review ? .review : .correct }

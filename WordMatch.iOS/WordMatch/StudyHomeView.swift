@@ -11,6 +11,7 @@ struct StudyHomeView: View {
     @State private var state = LoadState.loading
     @State private var isOpeningSession = false
     @State private var actionError: String?
+    @State private var refreshError: String?
     @State private var isConfirmingTakeover = false
     @State private var openedSession: StudySession?
     @State private var isRefreshing = false
@@ -29,39 +30,30 @@ struct StudyHomeView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 20) {
-                switch state {
-                case .loading:
-                    ProgressView("Çalışma yükleniyor…")
-                case .failed(let message):
-                    Image(systemName: "exclamationmark.circle")
-                        .font(.largeTitle)
-                        .foregroundStyle(MatchTheme.error)
-                    Text(message).foregroundStyle(MatchTheme.muted)
-                    Button("Yeniden dene") { Task { await refresh() } }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .disabled(isBusy)
-                case .accessRequired:
-                    if let access = client.access {
-                        CloudflareSignInButton(access: access) { Task { await refresh() } }
+        let padding: CGFloat = 28
+        return GeometryReader { viewport in
+            ScrollView {
+                let contentHeight = max(0, viewport.size.height - 2 * padding)
+                Group {
+                    if case .ready(let overview) = state {
+                        overviewContent(overview, viewportHeight: contentHeight)
+                    } else {
+                        VStack(spacing: 20) { overviewStatus }
+                            .frame(minHeight: contentHeight)
                     }
-                case .ready(let overview):
-                    overviewContent(overview)
                 }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 20)
+                .padding(.vertical, padding)
+                .frame(maxWidth: .infinity)
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: 440)
-            .padding(.horizontal, 20)
-            .padding(.vertical, 28)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .refreshable { await refresh() }
         }
-        .defaultScrollAnchor(.center, for: .alignment)
-        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .matchScreen()
         .task { await refresh() }
-        .refreshable { await refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh() } }
         }
@@ -124,7 +116,28 @@ struct StudyHomeView: View {
     }
 
     @ViewBuilder
-    private func overviewContent(_ overview: StudyOverview) -> some View {
+    private var overviewStatus: some View {
+        switch state {
+        case .loading:
+            ProgressView("Çalışma yükleniyor…")
+        case .failed(let message):
+            Image(systemName: "exclamationmark.circle")
+                .font(.largeTitle)
+                .foregroundStyle(MatchTheme.error)
+            Text(message).foregroundStyle(MatchTheme.muted)
+            Button("Yeniden dene") { Task { await refresh() } }
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(isBusy)
+        case .accessRequired:
+            if let access = client.access {
+                CloudflareSignInButton(access: access) { Task { await refresh() } }
+            }
+        case .ready:
+            EmptyView()
+        }
+    }
+
+    private func overviewContent(_ overview: StudyOverview, viewportHeight: CGFloat) -> some View {
         let action = overview.nextAction
         let hasReview = overview.reviewQuestionCount > 0
         let canStudy = action != nil || hasReview
@@ -134,91 +147,106 @@ struct StudyHomeView: View {
             : pendingResults?.topic
         let hasTopics = overview.levels.contains { !$0.topics.isEmpty }
 
-        if canStudy || topic != nil {
-            VStack(spacing: 28) {
-                HStack {
-                    Text(cardHeading(for: action))
-                        .font(.subheadline.weight(.semibold))
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 8)
-                    if let topic {
-                        Text(topic.level)
-                            .font(.subheadline.bold())
-                            .fixedSize()
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(MatchTheme.mint.opacity(0.14), in: Capsule())
-                    }
-                }
-                .foregroundStyle(MatchTheme.mint)
-
-                VStack(spacing: 16) {
-                    Image(systemName: topic?.symbol ?? "arrow.triangle.2.circlepath")
-                        .font(.system(size: 54, weight: .medium))
-                        .foregroundStyle(MatchTheme.mint)
+        return CenteredContent(viewportHeight: viewportHeight, spacing: 20) {
+            VStack(spacing: 20) {
+                if canStudy || topic != nil {
+                    topicCard(action: action, topic: topic, reviewCount: overview.reviewQuestionCount)
+                } else if !hasTopics {
+                    Text("Çalışılacak konu bulunamadı.").font(.title2.bold())
+                } else if overview.curriculumCompleted {
+                    Image(systemName: "checkmark.seal.fill")
+                        .font(.system(size: 56))
+                        .foregroundStyle(MatchTheme.accent)
                         .accessibilityHidden(true)
-                    Text(topic?.title ?? "Pekiştirme")
-                        .font(.largeTitle.weight(.bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    if let topic, topic.wordCount > 0 {
-                        TopicProgress(topic: topic, onPetrol: true)
-                            .padding(.top, 4)
-                    } else if topic == nil && hasReview && pendingResults == nil {
-                        Text("\(overview.reviewQuestionCount) soru tekrar bekliyor")
-                    }
+                    Text("Tüm konuları tamamladın.").font(.title2.bold())
+                } else {
+                    Text("Şu anda başlanabilecek yeni bir çalışma yok.").foregroundStyle(MatchTheme.muted)
                 }
-                .frame(maxWidth: .infinity)
-
+            }
+            VStack(spacing: 20) {
                 if action?.kind == .unavailable {
                     Label("Çalışma başka bir cihazda açık", systemImage: "rectangle.on.rectangle")
                         .font(.subheadline)
+                        .foregroundStyle(MatchTheme.muted)
                 }
-                if isOpeningSession {
-                    ProgressView("Oturum açılıyor…").tint(MatchTheme.mint).frame(minHeight: 56)
-                } else if let action {
+                if let topic {
+                    let remaining = topic.recognitionWordCount - topic.introducedWordCount
+                    if remaining > 0 && pendingResults == nil {
+                        Label("\(remaining) kelimeyi yazman kaldı", systemImage: "pencil")
+                            .font(.subheadline)
+                            .foregroundStyle(MatchTheme.muted)
+                    }
+                    if hasReview {
+                        Label("\(overview.reviewQuestionCount) soru tekrar bekliyor", systemImage: "arrow.clockwise")
+                            .font(.subheadline)
+                            .foregroundStyle(MatchTheme.muted)
+                    }
+                }
+                if let error = actionError ?? refreshError {
+                    Text(error).foregroundStyle(MatchTheme.error)
+                }
+                if refreshError != nil {
+                    Button("Yeniden dene") { Task { await refresh() } }
+                        .secondaryAction()
+                        .disabled(isBusy)
+                }
+                if answerQueue.issue == .conflict {
+                    Text("Çalışma başka bir cihazda güncellendi.").foregroundStyle(MatchTheme.muted)
+                }
+            }
+        }
+    }
+
+    private func topicCard(action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int) -> some View {
+        VStack(spacing: 28) {
+            HStack {
+                Text(cardHeading(for: action))
+                    .font(.subheadline.weight(.semibold))
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 8)
+                if let topic {
+                    Text(topic.level)
+                        .font(.subheadline.bold())
+                        .fixedSize()
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(MatchTheme.canvas, in: Capsule())
+                }
+            }
+            .foregroundStyle(MatchTheme.muted)
+
+            VStack(spacing: 16) {
+                Image(systemName: topic?.symbol ?? "arrow.triangle.2.circlepath")
+                    .font(.system(size: 54, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(topic?.title ?? "Pekiştirme")
+                    .font(.largeTitle.weight(.bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                if let topic, topic.wordCount > 0 {
+                    TopicProgress(topic: topic)
+                        .padding(.top, 4)
+                } else if topic == nil && reviewCount > 0 && action?.pendingResults == nil {
+                    Text("\(reviewCount) soru tekrar bekliyor")
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            Group {
+                if let action {
                     primaryAction(action)
-                } else if hasReview {
+                } else if reviewCount > 0 {
                     Button("Tekrarı başlat") { openSession { try await client.startReview() } }
                 } else {
                     Text("Şu anda başlanabilecek yeni bir çalışma yok.").font(.subheadline)
                 }
             }
-            .buttonStyle(PrimaryButtonStyle(onPetrol: true))
-            .disabled(isBusy)
-            .padding(24)
-            .studyCard(stacked: true)
-
-            if let topic {
-                let remaining = topic.recognitionWordCount - topic.introducedWordCount
-                if remaining > 0 && pendingResults == nil {
-                    Label("\(remaining) kelimeyi yazman kaldı", systemImage: "pencil")
-                        .font(.subheadline)
-                        .foregroundStyle(MatchTheme.muted)
-                }
-                if hasReview {
-                    Label("\(overview.reviewQuestionCount) soru tekrar bekliyor", systemImage: "arrow.clockwise")
-                        .font(.subheadline)
-                        .foregroundStyle(MatchTheme.muted)
-                }
-            }
-        } else if !hasTopics {
-            Text("Çalışılacak konu bulunamadı.").font(.title2.bold())
-        } else if overview.curriculumCompleted {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 56))
-                .foregroundStyle(MatchTheme.accent)
-                .accessibilityHidden(true)
-            Text("Tüm konuları tamamladın.").font(.title2.bold())
-        } else {
-            Text("Şu anda başlanabilecek yeni bir çalışma yok.").foregroundStyle(MatchTheme.muted)
+            .buttonStyle(PrimaryButtonStyle(isBusy: isOpeningSession))
+            .accessibilityValue(isOpeningSession ? Text("Oturum açılıyor…") : Text(""))
         }
-        if let actionError {
-            Text(actionError).foregroundStyle(MatchTheme.error)
-        }
-        if answerQueue.issue == .conflict {
-            Text("Çalışma başka bir cihazda güncellendi.").foregroundStyle(MatchTheme.muted)
-        }
+        .disabled(isBusy)
+        .padding(24)
+        .studyCard(stacked: true)
     }
 
     private func cardHeading(for action: StudyNextAction?) -> LocalizedStringKey {
@@ -270,6 +298,7 @@ struct StudyHomeView: View {
                 }
             }
             try Task.checkCancellation()
+            refreshError = nil
             state = .ready(overview)
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }
@@ -277,7 +306,11 @@ struct StudyHomeView: View {
             expireSession()
         } catch {
             guard !Task.isCancelled else { return }
-            state = .failed(message(for: error))
+            if case .ready = state {
+                refreshError = message(for: error)
+            } else {
+                state = .failed(message(for: error))
+            }
         }
     }
 

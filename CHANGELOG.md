@@ -33,6 +33,19 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.3.2](https://github.com/pitonmert/word-match/releases/tag/v0.3.2) - 2026-12-17
+
+### Changed
+
+- Ask missed and revealed questions again at the end of each new iPhone session.
+- Show a short completion screen after the last correct answer.
+- Use neutral backgrounds and separate colors for actions and answer feedback on iPhone.
+
+### Fixed
+
+- Preserve the retry round across app restarts and device takeovers.
+- Keep the written answer and keyboard in place while showing feedback.
+
 ## [v0.3.1](https://github.com/pitonmert/word-match/releases/tag/v0.3.1) - 2026-12-14
 
 ### Changed

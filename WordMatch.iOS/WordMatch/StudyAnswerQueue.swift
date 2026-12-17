@@ -18,8 +18,28 @@ final class StudyAnswerQueue {
 
     private struct Checkpoint: Codable {
         var confirmed: StudySession
-        let questions: [StudyPackagedQuestion]
+        var questions: [StudyPackagedQuestion]
         var pending: [PendingAnswer]
+
+        var remainingQuestions: ArraySlice<StudyPackagedQuestion> {
+            var projected = questions[...]
+            if let first = confirmed.question {
+                projected = projected.drop(while: { $0.question.position < first.position })
+            } else {
+                projected = projected.dropFirst(projected.count)
+            }
+            for answer in pending {
+                guard let current = projected.first, current.question.matches(answer.question) else {
+                    break
+                }
+                projected.removeFirst()
+                if confirmed.firstRoundQuestionCount != nil, answer.result.outcome != .correct {
+                    let lastPosition = projected.last?.question.position ?? current.question.position
+                    projected.append(current.repeated(at: lastPosition + 1))
+                }
+            }
+            return projected
+        }
     }
 
     private let client: APIClient
@@ -78,20 +98,20 @@ final class StudyAnswerQueue {
         let confirmed = checkpoint.confirmed
         guard !checkpoint.pending.isEmpty else { return confirmed }
         let results = confirmed.summary.results + checkpoint.pending.map(\.result)
-        let next = checkpoint.pending.last.flatMap { answer in
-            checkpoint.questions.first { $0.question.position == answer.question.position + 1 }?.question
-        }
+        let remaining = checkpoint.remainingQuestions
+        let next = remaining.first?.question
         return StudySession(
             sessionId: id, status: next == nil ? .completed : .active, mode: confirmed.mode,
             topic: confirmed.topic,
             progress: StudySession.Progress(
-                answeredCount: results.count, totalCount: confirmed.progress.totalCount,
+                answeredCount: results.count, totalCount: results.count + remaining.count,
                 correctCount: results.filter { $0.outcome == .correct }.count,
                 reviewCount: results.filter { $0.outcome == .review }.count,
                 wrongCount: results.filter { $0.outcome == .wrong }.count
             ),
             question: next, summary: StudySummary(canContinue: false, results: results),
-            revision: confirmed.revision, questionPackage: nil
+            revision: confirmed.revision, questionPackage: nil,
+            firstRoundQuestionCount: confirmed.firstRoundQuestionCount
         )
     }
 
@@ -99,8 +119,8 @@ final class StudyAnswerQueue {
         sessionId: UUID, question: StudyQuestion, selectedIndex: Int?, writtenAnswer: String?
     ) throws -> (StudyPackagedQuestion, StudySummary.Result) {
         guard var checkpoint, checkpoint.confirmed.id == sessionId,
-              let packaged = checkpoint.questions.first(where: { $0.question.matches(question) }),
-              question.matches(projectedSession(for: sessionId)?.question),
+              let packaged = checkpoint.remainingQuestions.first,
+              packaged.question.matches(question),
               selectedIndex.map(question.options.indices.contains) ?? true else {
             throw APIError.invalidResponse
         }
@@ -137,7 +157,8 @@ final class StudyAnswerQueue {
                 let receipt = try await client.answer(
                     sessionID: current.confirmed.id, question: answer.question,
                     selectedIndex: answer.selectedIndex, writtenAnswer: answer.writtenAnswer,
-                    expectedRevision: revision
+                    expectedRevision: revision,
+                    includesRetryPackage: current.confirmed.firstRoundQuestionCount != nil
                 )
                 try Task.checkCancellation()
                 guard receipt.session.id == current.confirmed.id,
@@ -146,6 +167,17 @@ final class StudyAnswerQueue {
                       var latest = checkpoint, latest.confirmed.id == current.confirmed.id,
                       latest.confirmed.revision == revision else {
                     throw APIError.invalidResponse
+                }
+                if current.confirmed.firstRoundQuestionCount != nil {
+                    guard receipt.outcome == answer.result.outcome,
+                          let questions = receipt.session.questionPackage,
+                          latest.pending.dropFirst().first.map({
+                              $0.question.matches(receipt.session.question)
+                          }) ?? true else {
+                        issue = .conflict
+                        return
+                    }
+                    latest.questions = questions
                 }
                 latest.confirmed = receipt.session
                 latest.pending.removeFirst()

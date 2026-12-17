@@ -20,6 +20,8 @@ LONG_PROMPT = "Bir şeyi olabildiğince açık ve anlaşılır bir biçimde ifad
 
 CHOICE = ("cat", "kedi", ["kedi", "köpek", "kuş", "balık"])
 WRITTEN = (LONG_PROMPT, "explain", [])
+CAT_ANSWERS = ["cat", "domestic cat", "house cat", "domesticated feline", "domestic short-haired cat"]
+CAT_FEEDBACK = ", ".join(CAT_ANSWERS)
 
 
 class StudyFixture:
@@ -35,7 +37,7 @@ class StudyFixture:
         self.release_requests = 0
         self.missed_read = False
         self.unavailable = False
-        self.answers_offline = scenario == "queued"
+        self.answers_offline = scenario in ("queued", "end-retry")
         self.last_receipt = None
         self.foreign = scenario == "takeover"
         self.next_work = "Topic"
@@ -44,14 +46,14 @@ class StudyFixture:
     def start(self, mode):
         self.mode = mode
         self.session_id = REVIEW_ID if mode == "Review" else TOPIC_ID
-        if self.scenario == "queued":
+        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
             self.session_id = str(uuid4())
         self.completed = False
         self.results = []
         if mode == "Review" or self.scenario in ("retry", "takeover"):
             self.questions = [WRITTEN]
         elif self.scenario == "consecutive-writing":
-            self.questions = [("kedi", "cat", []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
+            self.questions = [("kedi", CAT_FEEDBACK, []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
         elif self.scenario in ("restore", "offline-results"):
             self.questions = [CHOICE]
         elif self.scenario == "visual":
@@ -65,6 +67,8 @@ class StudyFixture:
             ]
         else:
             self.questions = [CHOICE, WRITTEN]
+        self.first_round_count = len(self.questions)
+        self.word_ids = list(range(1, len(self.questions) + 1))
 
     def overview(self):
         action = None
@@ -89,7 +93,7 @@ class StudyFixture:
             index = len(self.results)
         prompt, correct, options = self.questions[index]
         question = {
-            "position": index, "wordId": index + 1,
+            "position": index, "wordId": self.word_ids[index],
             "dimension": "WrittenRecognition" if options else "WrittenRecall",
             "kind": "MultipleChoice" if options else "Written",
             "prompt": prompt, "options": options, "isIntroduction": True,
@@ -105,12 +109,14 @@ class StudyFixture:
             "topic": TOPIC if self.mode == "Topic" else None,
             "progress": {"answeredCount": len(self.results), "totalCount": len(self.questions), **counts},
             "question": None if self.completed else self.question()[0],
-            "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results")
+            "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results", "queued")
                         and self.mode == "Topic", "results": self.results, "introducedWordCount": 0,
                         "strengthenedWordCount": 0, "nextReviewAtUtc": None, "topicCompleted": False,
                         "reviewQuestionCount": 0},
         }
-        if self.scenario == "queued":
+        if self.scenario in ("end-retry", "end-retry-correct"):
+            session["firstRoundQuestionCount"] = self.first_round_count
+        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
             session["revision"] = str(len(self.results))
             session["questionPackage"] = []
             for index in range(len(self.results), len(self.questions)):
@@ -124,7 +130,7 @@ class StudyFixture:
         return session
 
     def answer(self, payload):
-        if self.scenario == "queued":
+        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
             if self.answers_offline:
                 return 503, {}
             if self.last_receipt and payload == self.last_receipt[0]:
@@ -142,18 +148,23 @@ class StudyFixture:
             return 503, {}
         index, written = payload.get("selectedIndex"), payload.get("writtenAnswer")
         selected = question["options"][index] if index is not None else written
-        matches = selected == correct or (written is not None and " ".join(written.split()).lower() == correct)
+        accepted = CAT_ANSWERS if correct == CAT_FEEDBACK else [correct]
+        matches = selected == correct or (written is not None and " ".join(written.split()).lower() in accepted)
         outcome = "Review" if selected is None else "Correct" if matches else "Wrong"
         self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
                              "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": True})
+        if self.scenario in ("end-retry", "end-retry-correct") and outcome != "Correct":
+            self.questions.append(self.questions[question["position"]])
+            self.word_ids.append(question["wordId"])
         self.completed = len(self.results) == len(self.questions)
         if self.scenario == "retry":
             return 503, {}
         receipt = {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
                    "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
                    "isComplete": self.completed, "session": self.snapshot()}
-        if self.scenario == "queued":
-            receipt["session"].pop("questionPackage")
+        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
+            if self.scenario == "queued":
+                receipt["session"].pop("questionPackage")
             self.last_receipt = (payload, receipt)
             if self.answer_requests == 1:
                 return 503, {}
@@ -227,6 +238,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(204)
         if self.route == "/__test/invalidate-antiforgery":
             fixture.token = None
+            return self.reply(204)
+        if self.route == "/__test/disconnect":
+            fixture.unavailable = True
             return self.reply(204)
         if self.route == "/__test/reconnect":
             fixture.unavailable = False

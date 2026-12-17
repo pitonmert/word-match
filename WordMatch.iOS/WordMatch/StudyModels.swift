@@ -82,6 +82,7 @@ struct StudySession: Codable, Identifiable, Sendable {
     let summary: StudySummary
     let revision: String?
     let questionPackage: [StudyPackagedQuestion]?
+    let firstRoundQuestionCount: Int?
 
     var id: UUID { sessionId }
 
@@ -194,6 +195,16 @@ struct StudyPackagedQuestion: Codable, Sendable {
     let correctAnswer: String
     let correctIndex: Int?
     let acceptedAnswers: [String]?
+
+    func repeated(at position: Int) -> Self {
+        Self(
+            question: StudyQuestion(
+                position: position, wordId: question.wordId, dimension: question.dimension,
+                kind: question.kind, prompt: question.prompt, options: question.options
+            ),
+            correctAnswer: correctAnswer, correctIndex: correctIndex, acceptedAnswers: acceptedAnswers
+        )
+    }
 
     func result(selectedIndex: Int?, writtenAnswer: String?) -> StudySummary.Result {
         let selectedAnswer = selectedIndex.map { question.options[$0] } ?? writtenAnswer

@@ -6,10 +6,11 @@ struct StudySessionView: View {
     @State private var isConfirmingDeferral = false
     @State private var restoreFocusAfterDeferral = false
     @State private var scrollPosition = ScrollPosition(edge: .top)
+    @State private var isWriting = false
+    @State private var accessoryHeight: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @FocusState private var isWriting: Bool
 
     init(
         session: StudySession,
@@ -31,70 +32,49 @@ struct StudySessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !model.isShowingResults { questionHeader }
-            GeometryReader { geometry in
+            GeometryReader { viewport in
+                let padding: CGFloat = 16
+                let scrollHeight = max(0, viewport.size.height - (showsSessionAccessory ? accessoryHeight : 0))
                 ScrollView {
-                    VStack(spacing: isWriting ? 12 : 20) {
-                        if let errorMessage = model.errorMessage {
-                            Text(errorMessage)
-                                .multilineTextAlignment(.center)
-                                .foregroundStyle(MatchTheme.error)
+                    CenteredContent(
+                        viewportHeight: scrollHeight - 2 * padding,
+                        spacing: 20,
+                        // Keep the question and summary anchored when the accessory disappears.
+                        centeringHeight: viewport.size.height - accessoryHeight - 2 * padding
+                    ) {
+                        VStack(spacing: 20) {
+                            sessionContent
                         }
-                        if model.needsSync {
-                            if model.needsAccess, let access {
-                                CloudflareSignInButton(access: access, onSuccess: model.requestSync)
-                                    .disabled(model.operationInProgress)
-                            } else {
-                                Button("Yeniden dene", action: model.requestSync)
-                                    .buttonStyle(PrimaryButtonStyle())
-                                    .disabled(model.operationInProgress)
-                            }
-                        }
-                        if model.hasPendingAnswers, model.queueIssue == .access, let access {
-                            CloudflareSignInButton(access: access, onSuccess: model.requestSync)
-                        } else if model.hasPendingAnswers, model.queueIssue == .storage {
-                            Button("Cevapları yeniden eşitle", action: model.requestSync)
-                                .secondaryAction()
-                        }
-
-                        Group {
-                            if model.isShowingResults {
-                                StudyResultsView(session: model.session)
-                                    .id(model.session.id)
-                                if model.hasPendingAnswers {
-                                    Text("Cevaplar eşitleniyor…").font(.footnote).foregroundStyle(MatchTheme.muted)
-                                }
-                            } else if let question = model.displayedQuestion {
-                                questionContent(question)
-                            } else {
-                                Text("Çalışma artık açık değil.")
-                            }
+                        VStack(spacing: 20) {
+                            sessionDetails
+                            sessionStatus
                         }
                     }
                     .frame(maxWidth: 520)
                     .padding(.horizontal, 20)
-                    .padding(.vertical, 16)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height)
-                    .background { keyboardDismissArea }
+                    .padding(.vertical, padding)
+                    .frame(maxWidth: .infinity)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.never)
                 .scrollPosition($scrollPosition)
-                .onChange(of: geometry.size.height) { previous, height in
-                    if isWriting, height < previous {
-                        scrollPosition.scrollTo(id: "writtenAnswer", anchor: .center)
-                    }
+                .frame(height: scrollHeight)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .overlay(alignment: .bottom) {
+                    VStack(spacing: 0) { sessionAccessory }
+                        .frame(maxWidth: 520)
+                        .padding(.horizontal, 20)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height in
+                            accessoryHeight = height
+                        }
+                        .allowsHitTesting(showsSessionAccessory)
                 }
             }
+
             sessionActions
-                .buttonStyle(PrimaryButtonStyle())
                 .actionArea()
         }
-        .background { keyboardDismissArea }
         .matchScreen()
-        .animation(
-            reduceMotion || model.displayedQuestion?.kind == .multipleChoice ? nil : .easeInOut(duration: 0.18),
-            value: model.feedback != nil
-        )
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isShowingResults)
         .onChange(of: model.displayedQuestion?.position) { _, _ in
             scrollPosition.scrollTo(edge: .top)
@@ -102,12 +82,9 @@ struct StudySessionView: View {
         .onChange(of: model.isShowingResults) { _, _ in
             scrollPosition.scrollTo(edge: .top)
         }
-        .onChange(of: model.errorMessage) { _, message in
-            if message != nil { scrollPosition.scrollTo(edge: .top) }
-        }
         .alert("Yazma soruları ertelensin mi?", isPresented: $isConfirmingDeferral) {
             Button("Vazgeç", role: .cancel) {
-                if restoreFocusAfterDeferral, writingQuestion != nil {
+                if restoreFocusAfterDeferral, isDisplayingWrittenQuestion {
                     isWriting = true
                 }
             }
@@ -116,43 +93,90 @@ struct StudySessionView: View {
         } message: {
             Text("Bu çalışma sonuçlanır. Yazma soruları 10 dakika sonra yeniden açılır.")
         }
-        .task(id: writingQuestion) {
-            if writingQuestion != nil, !model.isBlocked {
-                isWriting = true
-            }
-        }
-        .onChange(of: keepsWritingFocus) { _, keepsFocus in
-            if !keepsFocus { isWriting = false }
+        .onChange(of: isDisplayingWrittenQuestion, initial: true) { _, isWritten in
+            isWriting = isWritten
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.requestSync() }
         }
     }
 
-    private var writingQuestion: WritingQuestion? {
-        guard let question = model.currentQuestion, question.kind == .written else { return nil }
-        return WritingQuestion(sessionID: model.session.id, position: question.position)
+    private var isDisplayingWrittenQuestion: Bool {
+        model.displayedQuestion?.kind == .written
     }
 
-    private var keepsWritingFocus: Bool {
-        !model.needsSync && model.session.status == .active && model.session.question?.kind == .written
+    private var showsSessionAccessory: Bool {
+        if model.isShowingResults { return model.session.summary.canContinue }
+        return isDisplayingWrittenQuestion && !dynamicTypeSize.isAccessibilitySize
+            && model.feedback == nil && !model.operationInProgress
     }
 
-    private struct WritingQuestion: Equatable {
-        let sessionID: UUID
-        let position: Int
+    @ViewBuilder
+    private var sessionContent: some View {
+        if model.isShowingResults {
+            StudyResultsView(session: model.session)
+                .id(model.session.id)
+        } else if let question = model.displayedQuestion {
+            questionContent(question)
+        } else {
+            Text("Çalışma artık açık değil.")
+        }
     }
 
-    private var keyboardDismissArea: some View {
-        Color.clear
-            .contentShape(Rectangle())
-            .onTapGesture { isWriting = false }
-            .allowsHitTesting(isWriting)
-            .accessibilityHidden(true)
+    @ViewBuilder
+    private var sessionDetails: some View {
+        if model.isShowingResults {
+            if model.hasPendingAnswers {
+                Text("Cevaplar eşitleniyor…").font(.footnote).foregroundStyle(MatchTheme.muted)
+            } else if model.operationInProgress {
+                Text("Çalışma güncelleniyor…").font(.footnote).foregroundStyle(MatchTheme.muted)
+            }
+        } else if let question = model.displayedQuestion {
+            if let feedback = model.feedback {
+                if question.kind == .written ? feedback.showsWrittenCorrections : feedback.correctIndex == nil {
+                    correctAnswer(feedback.correctAnswer)
+                }
+            } else if question.kind == .written && dynamicTypeSize.isAccessibilitySize {
+                writingSecondaryActions(question)
+                    .padding(.top, 6)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var sessionStatus: some View {
+        if let errorMessage = model.errorMessage {
+            Text(errorMessage)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(MatchTheme.error)
+        }
+        if model.needsSync {
+            if model.needsAccess, let access {
+                CloudflareSignInButton(access: access, onSuccess: model.requestSync)
+                    .disabled(model.operationInProgress)
+            } else {
+                Button("Yeniden dene", action: model.requestSync)
+                    .buttonStyle(PrimaryButtonStyle())
+                    .disabled(model.operationInProgress)
+            }
+        } else if model.queueIssue == .conflict {
+            Text("Çalışma güncellendi. Ana ekrandan yeniden açabilirsin.")
+                .multilineTextAlignment(.center)
+                .foregroundStyle(MatchTheme.muted)
+            Button("Çalışmayı kapat", action: model.close)
+                .secondaryAction()
+        } else if model.hasPendingAnswers, model.queueIssue == .access, let access {
+            CloudflareSignInButton(access: access, onSuccess: model.requestSync)
+        } else if model.hasPendingAnswers, model.queueIssue == .storage {
+            Button("Cevapları yeniden eşitle", action: model.requestSync)
+                .secondaryAction()
+        }
     }
 
     private var questionHeader: some View {
         let progress = model.session.progress
+        let firstRoundTotal = model.session.firstRoundQuestionCount ?? progress.totalCount
+        let firstRoundAnswered = min(progress.answeredCount, firstRoundTotal)
         return HStack(spacing: 12) {
             Button(action: model.close) {
                 Image(systemName: "xmark")
@@ -165,17 +189,29 @@ struct StudySessionView: View {
 
             if model.session.mode == .review {
                 Image(systemName: "arrow.clockwise")
-                    .foregroundStyle(MatchTheme.accent)
+                    .foregroundStyle(MatchTheme.muted)
                     .accessibilityLabel("Pekiştirme")
                     .accessibilityIdentifier("study.reinforcement")
             }
 
-            MatchProgress(count: progress.answeredCount, total: progress.totalCount)
-            Text("\(progress.answeredCount) / \(progress.totalCount)")
+            if isDisplayingRetry {
+                Spacer(minLength: 0)
+                Text("Tekrar · \(progress.totalCount - progress.answeredCount) soru kaldı")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(MatchTheme.muted)
+                    .accessibilityIdentifier("study.retry.remaining")
+            } else {
+                MatchProgress(count: firstRoundAnswered, total: firstRoundTotal)
+                ZStack(alignment: .trailing) {
+                    Text("\(firstRoundTotal) / \(firstRoundTotal)").hidden()
+                    Text("\(firstRoundAnswered) / \(firstRoundTotal)")
+                }
                 .font(.subheadline.monospacedDigit().weight(.medium))
                 .foregroundStyle(MatchTheme.muted)
                 .fixedSize()
-                .accessibilityLabel("\(progress.totalCount) sorudan \(progress.answeredCount) tanesi cevaplandı")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(firstRoundTotal) sorudan \(firstRoundAnswered) tanesi cevaplandı")
+            }
         }
         .buttonStyle(.plain)
         .font(.body.weight(.semibold))
@@ -201,15 +237,8 @@ struct StudySessionView: View {
         if question.kind == .multipleChoice {
             options(question)
                 .disabled(model.isBlocked)
-            if let feedback = model.feedback, feedback.correctIndex == nil {
-                correctAnswer(feedback.correctAnswer)
-            }
         } else {
             writtenContent(question)
-            if dynamicTypeSize.isAccessibilitySize, model.currentQuestion != nil {
-                writingSecondaryActions(question)
-                    .padding(.top, 6)
-            }
         }
     }
 
@@ -299,70 +328,61 @@ struct StudySessionView: View {
     }
 
     private func writtenContent(_ question: StudyQuestion) -> some View {
-        let showsField = model.feedback == nil
-        let answerDraft = Binding(
-            get: { model.feedback == nil ? model.draft : "" },
-            set: model.updateDraft
+        let feedback = model.feedback
+        let outcome = feedback?.outcome
+        let text = feedback.map { $0.selectedAnswer ?? $0.outcome.title } ?? model.draft
+        let canEdit = feedback == nil && !model.isBlocked
+        return WrittenAnswerField(
+            text: text,
+            isFocused: $isWriting,
+            outcome: outcome,
+            canEdit: canEdit,
+            onEdit: model.updateDraft,
+            onSubmit: { model.submit(question, writtenAnswer: model.trimmedDraft) }
         )
-        return ZStack {
-            // Keep the same field focused across feedback between written questions.
-            TextField("", text: answerDraft, prompt: Text(showsField ? "İngilizce karşılığını yaz" : ""))
-                .font(.title3)
-                .foregroundStyle(showsField ? MatchTheme.ink : .clear)
-                .tint(showsField ? MatchTheme.accent : .clear)
-                .multilineTextAlignment(.center)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.send)
-                .focused($isWriting)
-                .accessibilityLabel("İngilizce karşılığını yaz")
-                .accessibilityIdentifier("study.writtenAnswer")
-                .onSubmit {
-                    if model.feedback == nil { model.submit(question, writtenAnswer: model.trimmedDraft) }
-                }
-                .padding(16)
-                .frame(minHeight: 58)
-                .background {
-                    if showsField { Color.clear.surface(border: isWriting ? MatchTheme.accent : nil) }
-                }
-                .id("writtenAnswer")
-                .allowsHitTesting(showsField && !model.isBlocked)
-                .accessibilityHidden(!showsField)
-            if let feedback = model.feedback {
-                VStack(spacing: 12) {
-                    if feedback.outcome == .wrong, let selected = feedback.selectedAnswer {
-                        answerRow(selected, outcome: .wrong)
-                        correctAnswer(feedback.correctAnswer)
-                    } else {
-                        answerRow(feedback.correctAnswer, outcome: feedback.outcome)
-                    }
-                }
+        .allowsHitTesting(canEdit)
+        .overlay {
+            if let outcome {
+                Color.clear
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityAddTraits(.isStaticText)
+                    .accessibilityLabel(text)
+                    .accessibilityValue(outcome.title)
+                    .accessibilityIdentifier("study.writtenFeedback")
+            }
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 16)
+        .frame(minHeight: 58)
+        .surface(border: outcome?.color ?? (isWriting ? MatchTheme.accent : nil))
+        .overlay(alignment: .trailing) {
+            if let outcome {
+                Image(systemName: outcome.symbol)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(outcome.color)
+                    .padding(.trailing, 16)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    private func writingSecondaryActions(_ question: StudyQuestion) -> some View {
+    private func writingSecondaryActions(_ question: StudyQuestion, isVisible: Bool = true) -> some View {
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 28) { writingActions(question) }
-            VStack(spacing: 10) { writingActions(question) }
+            HStack(spacing: 28) { writingActions(question, isVisible: isVisible) }
+            VStack(spacing: 10) { writingActions(question, isVisible: isVisible) }
         }
         .disabled(model.isBlocked)
     }
 
     @ViewBuilder
-    private func writingActions(_ question: StudyQuestion) -> some View {
-        revealButton(question)
-        if question.dimension == .writtenRecall {
-            Button {
+    private func writingActions(_ question: StudyQuestion, isVisible: Bool) -> some View {
+        revealButton(question, isVisible: isVisible)
+        if question.dimension == .writtenRecall, model.session.firstRoundQuestionCount == nil {
+            secondaryButton("Şimdi yazamam", symbol: "clock", isVisible: isVisible, muted: true) {
                 restoreFocusAfterDeferral = isWriting
                 isWriting = false
                 isConfirmingDeferral = true
-            } label: {
-                Label("Şimdi yazamam", systemImage: "clock")
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
             }
-            .secondaryAction(muted: true)
             .disabled(model.hasPendingAnswers)
         }
     }
@@ -371,86 +391,216 @@ struct StudySessionView: View {
         Label("Doğru cevap: \(answer)", systemImage: StudyOutcome.correct.symbol)
             .labelStyle(.titleAndIcon)
             .font(.headline)
-            .foregroundStyle(MatchTheme.accent)
+            .foregroundStyle(MatchTheme.success)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(MatchTheme.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
+            .background(MatchTheme.success.opacity(0.09), in: RoundedRectangle(cornerRadius: 18))
     }
 
-    private func revealButton(_ question: StudyQuestion) -> some View {
-        Button {
+    private func revealButton(_ question: StudyQuestion, isVisible: Bool = true) -> some View {
+        secondaryButton("Cevabı göster", symbol: "eye", isVisible: isVisible) {
             model.submit(question)
-        } label: {
-            Label("Cevabı göster", systemImage: "eye")
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
         }
-        .secondaryAction()
+    }
+
+    @ViewBuilder
+    private func secondaryButton(
+        _ title: LocalizedStringKey, symbol: String, isVisible: Bool, muted: Bool = false, action: @escaping () -> Void
+    ) -> some View {
+        let label = Label(title, systemImage: symbol)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        if isVisible {
+            Button(action: action) { label }.secondaryAction(muted: muted)
+        } else {
+            label.secondaryAction(muted: muted).hidden()
+        }
     }
 
     @ViewBuilder
     private var sessionActions: some View {
-        if let question = model.displayedQuestion, question.kind == .multipleChoice {
-            // Measure all three states so the question stays centered at the same height.
+        if model.isShowingResults {
+            Button("Ana ekrana dön", action: model.returnHome)
+                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canContinue))
+                .disabled(model.operationInProgress)
+        } else if let question = model.displayedQuestion, question.kind == .written {
+            Button {
+                if model.feedback != nil {
+                    model.advance()
+                } else {
+                    model.submit(question, writtenAnswer: model.trimmedDraft)
+                }
+            } label: {
+                ZStack {
+                    Text("Cevabı gönder").hidden()
+                    Text("Sonraki soru").hidden()
+                    Text("Sonuçları gör").hidden()
+                    Text("Tekrara geç").hidden()
+                    Text(model.feedback == nil ? "Cevabı gönder" : feedbackActionTitle)
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle(isBusy: model.operationInProgress))
+            .accessibilityValue(model.operationInProgress ? Text("Çalışma güncelleniyor…") : Text(""))
+            .disabled(model.isBlocked || (model.feedback == nil && model.trimmedDraft.isEmpty))
+        } else if let question = model.displayedQuestion {
             ZStack {
                 revealButton(question)
                     .visibleInLayout(!model.operationInProgress && model.feedback == nil)
                     .disabled(model.needsSync)
-                ProgressView("Çalışma güncelleniyor…")
-                    .frame(minHeight: 52)
-                    .visibleInLayout(model.operationInProgress)
                 Button {
                     model.advance()
                 } label: {
                     ZStack {
                         Text("Sonraki soru").hidden()
                         Text("Sonuçları gör").hidden()
+                        Text("Tekrara geç").hidden()
                         Text(feedbackActionTitle)
                     }
                 }
-                .visibleInLayout(!model.operationInProgress && model.feedback != nil)
-                .disabled(model.needsSync)
+                .buttonStyle(PrimaryButtonStyle(isBusy: model.operationInProgress))
+                .accessibilityValue(model.operationInProgress ? Text("Çalışma güncelleniyor…") : Text(""))
+                .visibleInLayout(model.operationInProgress || model.feedback != nil)
+                .disabled(model.isBlocked)
             }
         } else {
-            VStack(spacing: 4) {
-                if model.operationInProgress {
-                    ProgressView("Çalışma güncelleniyor…")
-                        .frame(minHeight: model.isShowingResults && model.session.summary.canContinue ? 108 : 52)
-                } else {
-                    actions
-                }
-            }
+            Button("Ana ekrana dön", action: model.close)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(model.operationInProgress)
         }
     }
 
     private var feedbackActionTitle: LocalizedStringKey {
-        model.session.status == .completed ? "Sonuçları gör" : "Sonraki soru"
+        if model.session.status == .completed {
+            return model.session.firstRoundQuestionCount == nil ? "Sonuçları gör" : "Bitir"
+        }
+        if !isDisplayingRetry, isRetryQuestion(model.session.question) { return "Tekrara geç" }
+        return "Sonraki soru"
+    }
+
+    private var isDisplayingRetry: Bool {
+        isRetryQuestion(model.displayedQuestion)
+    }
+
+    private func isRetryQuestion(_ question: StudyQuestion?) -> Bool {
+        guard let question, let firstRoundCount = model.session.firstRoundQuestionCount else { return false }
+        return question.position >= firstRoundCount
     }
 
     @ViewBuilder
-    private var actions: some View {
+    private var sessionAccessory: some View {
         if model.isShowingResults {
-            if model.session.summary.canContinue {
-                Button("Devam et", action: model.continueStudy)
-                    .disabled(model.needsSync)
-                Button("Ana ekrana dön", action: model.returnHome)
-                    .secondaryAction()
-                    .padding(.vertical, 14)
+            Group {
+                if showsSessionAccessory {
+                    Button("Devam et", action: model.continueStudy)
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityIdentifier("study.results.continue")
+                        .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
+                } else {
+                    PrimaryButtonStyle.labelLayout(Text("Devam et")).hidden()
+                }
+            }
+            .padding(.bottom, 4)
+        } else if let question = model.displayedQuestion, question.kind == .written, !dynamicTypeSize.isAccessibilitySize {
+            writingSecondaryActions(question, isVisible: showsSessionAccessory)
+                .padding(.bottom, 4)
+        }
+    }
+}
+
+private struct WrittenAnswerField: UIViewRepresentable {
+    let text: String
+    @Binding var isFocused: Bool
+    let outcome: StudyOutcome?
+    let canEdit: Bool
+    let onEdit: (String) -> Void
+    let onSubmit: () -> Void
+
+    func makeUIView(context: Context) -> Field {
+        let field = Field()
+        let font = UIFont.preferredFont(forTextStyle: .title3)
+        field.font = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 0) } ?? font
+        field.adjustsFontForContentSizeCategory = true
+        field.textAlignment = .center
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.returnKeyType = .send
+        field.accessibilityLabel = String(localized: "İngilizce karşılığını yaz")
+        field.accessibilityIdentifier = "study.writtenAnswer"
+        field.delegate = context.coordinator
+        field.addTarget(context.coordinator, action: #selector(Coordinator.edit), for: .editingChanged)
+        return field
+    }
+
+    func updateUIView(_ field: Field, context: Context) {
+        context.coordinator.parent = self
+        if field.text != text { field.text = text }
+        let placeholder = outcome == nil ? field.accessibilityLabel : nil
+        if field.placeholder != placeholder {
+            field.attributedPlaceholder = placeholder.map {
+                NSAttributedString(string: $0, attributes: [.foregroundColor: UIColor(MatchTheme.muted)])
+            }
+        }
+        field.textColor = UIColor(outcome == .review ? MatchTheme.warning : MatchTheme.ink)
+        field.tintColor = outcome == nil ? UIColor(MatchTheme.accent) : .clear
+        field.isAccessibilityElement = outcome == nil
+        field.wantsFocus = isFocused
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Field, context: Context) -> CGSize? {
+        let size = uiView.intrinsicContentSize
+        return CGSize(width: proposal.width ?? size.width, height: size.height)
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Field: UITextField {
+        var wantsFocus = false {
+            didSet {
+                if wantsFocus != oldValue { scheduleFocusUpdate() }
+            }
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            scheduleFocusUpdate()
+        }
+
+        private func scheduleFocusUpdate() {
+            // UIKit can query the SwiftUI responder graph while changing focus.
+            DispatchQueue.main.async { [weak self] in self?.updateFocus() }
+        }
+
+        private func updateFocus() {
+            guard window != nil, wantsFocus != isFirstResponder else { return }
+            if wantsFocus {
+                becomeFirstResponder()
             } else {
-                Button("Ana ekrana dön", action: model.returnHome)
+                resignFirstResponder()
             }
-        } else if model.feedback != nil {
-            Button(feedbackActionTitle, action: model.advance)
-                .disabled(model.isBlocked)
-        } else if let question = model.currentQuestion {
-            if !dynamicTypeSize.isAccessibilitySize {
-                writingSecondaryActions(question)
-            }
-            Button("Cevabı gönder") { model.submit(question, writtenAnswer: model.trimmedDraft) }
-                .disabled(model.trimmedDraft.isEmpty || model.isBlocked)
-        } else {
-            Button("Ana ekrana dön", action: model.close)
+        }
+    }
+
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: WrittenAnswerField
+
+        init(_ parent: WrittenAnswerField) { self.parent = parent }
+
+        @objc func edit(_ field: UITextField) {
+            parent.onEdit(field.text ?? "")
+        }
+
+        func textFieldDidBeginEditing(_ textField: UITextField) {
+            if !parent.isFocused { parent.isFocused = true }
+        }
+
+        func textField(_ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String) -> Bool {
+            parent.canEdit
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            if parent.canEdit { parent.onSubmit() }
+            return false
         }
     }
 }

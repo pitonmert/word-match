@@ -10,11 +10,10 @@ struct StudyResultsView: View {
             VStack(spacing: 12) {
                 Image(systemName: "checkmark")
                     .font(.system(size: 32, weight: .heavy, design: .rounded))
-                    .foregroundStyle(MatchTheme.mint)
+                    .foregroundStyle(MatchTheme.accent)
                     .frame(width: 76, height: 76)
-                    .background(MatchTheme.petrol, in: Circle())
+                    .background(MatchTheme.accent.opacity(0.1), in: Circle())
                     .padding(7)
-                    .background(MatchTheme.accent.opacity(0.12), in: Circle())
                     .accessibilityHidden(true)
                 Text("Oturum tamamlandı")
                     .font(.title.bold())
@@ -24,17 +23,19 @@ struct StudyResultsView: View {
             }
             .multilineTextAlignment(.center)
 
-            if session.mode == .topic, let topic = session.topic, topic.wordCount > 0 {
-                TopicProgress(topic: topic).padding(.horizontal, 24)
-            }
-
-            VStack(spacing: 0) {
-                ForEach(StudyOutcome.allCases) { outcome in
-                    if outcome != .correct { Divider().padding(.leading, 64) }
-                    categoryRow(outcome)
+            if session.firstRoundQuestionCount == nil {
+                if session.mode == .topic, let topic = session.topic, topic.wordCount > 0 {
+                    TopicProgress(topic: topic).padding(.horizontal, 24)
                 }
+
+                VStack(spacing: 0) {
+                    ForEach(StudyOutcome.allCases) { outcome in
+                        if outcome != .correct { Divider().padding(.leading, 64) }
+                        categoryRow(outcome)
+                    }
+                }
+                .surface(corner: 24)
             }
-            .surface(corner: 24)
         }
         .sheet(item: $selectedOutcome) { outcome in
             AnswerList(
@@ -136,7 +137,7 @@ private struct AnswerList: View {
             Label {
                 Text(result.correctAnswer)
             } icon: {
-                Image(systemName: "checkmark").foregroundStyle(MatchTheme.accent)
+                Image(systemName: "checkmark").foregroundStyle(MatchTheme.success)
             }
             .accessibilityLabel("Doğru cevap: \(result.correctAnswer)")
         }

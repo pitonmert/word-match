@@ -75,7 +75,8 @@ final class APIClient {
         question: StudyQuestion,
         selectedIndex: Int? = nil,
         writtenAnswer: String? = nil,
-        expectedRevision: String? = nil
+        expectedRevision: String? = nil,
+        includesRetryPackage: Bool = false
     ) async throws -> StudyAnswer {
         let body = try JSONEncoder().encode(AnswerRequest(
             position: question.position,
@@ -85,7 +86,9 @@ final class APIClient {
             expectedRevision: expectedRevision
         ))
         let url = studySessionURL(sessionID).appending(path: "answers")
-        return try decode(StudyAnswer.self, from: await mutate(url, body: body))
+        return try decode(StudyAnswer.self, from: await mutate(
+            includesRetryPackage ? questionPackageURL(url) : url, body: body
+        ))
     }
 
     func deferSkill(sessionID: UUID, dimension: StudyDimension) async throws -> StudySession {
@@ -180,7 +183,10 @@ final class APIClient {
     }
 
     private func questionPackageURL(_ url: URL) -> URL {
-        url.appending(queryItems: [URLQueryItem(name: "questionPackage", value: "1")])
+        url.appending(queryItems: [
+            URLQueryItem(name: "questionPackage", value: "1"),
+            URLQueryItem(name: "endOfSessionRetry", value: "1"),
+        ])
     }
 
     private func send(_ request: URLRequest) async throws -> Data {

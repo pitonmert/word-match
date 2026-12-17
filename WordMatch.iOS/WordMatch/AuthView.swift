@@ -35,82 +35,88 @@ struct AuthView: View {
     }
 
     private var signInScreen: some View {
-        ScrollView {
-            VStack(spacing: 32) {
-                VStack(spacing: 16) {
-                    BrandMark(size: focusedField == nil ? 100 : 62)
-                        .shadow(color: MatchTheme.petrol.opacity(0.16), radius: 12, y: 6)
-                    Text("Word Match")
-                        .font(.largeTitle.weight(.heavy))
-                        .accessibilityAddTraits(.isHeader)
-                }
-
-                switch state {
-                case .checking:
-                    ProgressView("Oturum kontrol ediliyor…")
-                case .unavailable(let message):
-                    Text(message).foregroundStyle(MatchTheme.muted).multilineTextAlignment(.center)
-                    Button("Yeniden dene") { sessionAttempt += 1 }
-                        .buttonStyle(PrimaryButtonStyle())
-                case .accessRequired:
-                    if let access = client.access {
-                        CloudflareSignInButton(access: access) { sessionAttempt += 1 }
+        let padding: CGFloat = 24
+        return GeometryReader { viewport in
+            ScrollView {
+                CenteredContent(viewportHeight: viewport.size.height - 2 * padding, spacing: 20) {
+                    VStack(spacing: 32) {
+                        VStack(spacing: 16) {
+                            BrandMark(size: 100)
+                                .shadow(color: .black.opacity(0.1), radius: 12, y: 6)
+                            Text("Word Match")
+                                .font(.largeTitle.weight(.heavy))
+                                .accessibilityAddTraits(.isHeader)
+                        }
+                        signInContent
                     }
-                case .signedOut:
-                    loginForm
-                case .signedIn:
-                    EmptyView()
+                    VStack {
+                        if case .signedOut = state, let loginError {
+                            Text(loginError)
+                                .font(.subheadline)
+                                .foregroundStyle(MatchTheme.error)
+                                .multilineTextAlignment(.center)
+                        }
+                    }
                 }
+                .frame(maxWidth: 400)
+                .padding(padding)
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: 400)
-            .padding(24)
-            .frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollDismissesKeyboard(.interactively)
-        .defaultScrollAnchor(.center, for: .alignment)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if pinsSignInButton {
+            if case .signedOut = state {
                 signInButton.actionArea()
             }
         }
         .matchScreen()
     }
 
+    @ViewBuilder
+    private var signInContent: some View {
+        switch state {
+        case .checking:
+            ProgressView("Oturum kontrol ediliyor…")
+        case .unavailable(let message):
+            Text(message).foregroundStyle(MatchTheme.muted).multilineTextAlignment(.center)
+            Button("Yeniden dene") { sessionAttempt += 1 }
+                .buttonStyle(PrimaryButtonStyle())
+        case .accessRequired:
+            if let access = client.access {
+                CloudflareSignInButton(access: access) { sessionAttempt += 1 }
+            }
+        case .signedOut:
+            loginForm
+        case .signedIn:
+            EmptyView()
+        }
+    }
+
     private var loginForm: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            VStack(spacing: 12) {
-                loginField("E-posta veya kullanıcı adı", symbol: "person", focus: .identifier) {
-                    TextField("E-posta veya kullanıcı adı", text: $identifier)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focusedField, equals: .identifier)
-                        .onSubmit { focusedField = .password }
-                }
-                loginField("Parola", symbol: "lock", focus: .password) {
-                    SecureField("Parola", text: $password)
-                        .textContentType(.password)
-                        .submitLabel(.go)
-                        .focused($focusedField, equals: .password)
-                        .onSubmit(signIn)
-                }
+        VStack(spacing: 12) {
+            loginField("E-posta veya kullanıcı adı", symbol: "person", focus: .identifier) { prompt in
+                TextField("", text: $identifier, prompt: prompt)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .focused($focusedField, equals: .identifier)
+                    .onSubmit { focusedField = .password }
             }
-
-            if let loginError {
-                Text(loginError)
-                    .font(.subheadline)
-                    .foregroundStyle(MatchTheme.error)
+            loginField("Parola", symbol: "lock", focus: .password) { prompt in
+                SecureField("", text: $password, prompt: prompt)
+                    .textContentType(.password)
+                    .submitLabel(.go)
+                    .focused($focusedField, equals: .password)
+                    .onSubmit(signIn)
             }
-
-            if !pinsSignInButton { signInButton }
         }
         .disabled(isSubmitting)
     }
 
     private func loginField<Content: View>(
-        _ label: LocalizedStringKey, symbol: String, focus: LoginField, @ViewBuilder field: () -> Content
+        _ label: LocalizedStringKey, symbol: String, focus: LoginField, @ViewBuilder field: (Text) -> Content
     ) -> some View {
         HStack(spacing: 12) {
             if !dynamicTypeSize.isAccessibilitySize {
@@ -119,7 +125,8 @@ struct AuthView: View {
                     .frame(width: 22)
                     .accessibilityHidden(true)
             }
-            field().accessibilityLabel(label)
+            field(Text(label).foregroundStyle(MatchTheme.muted))
+                .accessibilityLabel(label)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -129,13 +136,10 @@ struct AuthView: View {
         .onTapGesture { focusedField = focus }
     }
 
-    private var pinsSignInButton: Bool {
-        dynamicTypeSize.isAccessibilitySize && focusedField != nil
-    }
-
     private var signInButton: some View {
-        Button(isSubmitting ? "Giriş yapılıyor…" : "Giriş yap", action: signIn)
-            .buttonStyle(PrimaryButtonStyle())
+        Button("Giriş yap", action: signIn)
+            .buttonStyle(PrimaryButtonStyle(isBusy: isSubmitting))
+            .accessibilityValue(isSubmitting ? Text("Giriş yapılıyor…") : Text(""))
             .disabled(!canSignIn)
     }
 

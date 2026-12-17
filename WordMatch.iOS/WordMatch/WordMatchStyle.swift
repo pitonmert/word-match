@@ -1,17 +1,17 @@
 import SwiftUI
 
 enum MatchTheme {
-    static let petrol = Color(red: 1/255, green: 59/255, blue: 71/255)
-    static let mint = Color(red: 83/255, green: 246/255, blue: 206/255)
+    static let canvas = adaptive(0xF5F5F7, 0x101012)
+    static let surface = adaptive(0xFFFFFF, 0x1C1C1E)
+    static let line = adaptive(0xE4E4E7, 0x38383C)
+    static let ink = adaptive(0x18181B, 0xF5F5F7)
+    static let muted = adaptive(0x5B5D66, 0xB4B4BD)
 
-    static let canvas = adaptive(0xF1F7F7, 0x061F26)
-    static let surface = adaptive(0xFFFFFF, 0x103039)
-    static let ink = adaptive(0x073741, 0xF1FBFA)
-    static let muted = adaptive(0x49676D, 0xA3C2C4)
-    static let accent = adaptive(0x006D61, 0x53F6CE)
-    static let line = adaptive(0xD7E6E6, 0x294952)
-    static let warning = adaptive(0x945300, 0xFFCA74)
-    static let error = adaptive(0xB83245, 0xFF96A0)
+    static let accent = adaptive(0x097052, 0x58D6A7)
+    static let onAccent = adaptive(0xFFFFFF, 0x101012)
+    static let success = adaptive(0x2F6B28, 0x93D780)
+    static let warning = adaptive(0x925000, 0xFFB765)
+    static let error = adaptive(0xB32D3E, 0xFF8794)
 
     private static func adaptive(_ light: Int, _ dark: Int) -> Color {
         Color(uiColor: UIColor { traits in
@@ -43,27 +43,40 @@ struct BrandMark: View {
 }
 
 struct PrimaryButtonStyle: ButtonStyle {
-    var onPetrol = false
+    var isBusy = false
+    var isProminent = true
     @Environment(\.isEnabled) private var isEnabled
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let useMint = onPetrol || scheme == .dark
+        let foreground = isProminent ? MatchTheme.onAccent : MatchTheme.ink
+        let background = isEnabled || isBusy ? MatchTheme.accent : MatchTheme.line
         let shape = RoundedRectangle(cornerRadius: 18)
-        configuration.label
+        Self.labelLayout(configuration.label)
+            .foregroundStyle(isEnabled ? foreground : MatchTheme.muted)
+            .opacity(isBusy ? 0 : 1)
+            .background(isProminent ? background : .clear, in: shape)
+            .overlay {
+                if isBusy {
+                    ProgressView()
+                        .tint(foreground)
+                        .accessibilityHidden(true)
+                }
+            }
+            .contentShape(shape)
+            .opacity(configuration.isPressed ? 0.8 : 1)
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+
+    static func labelLayout(_ label: some View) -> some View {
+        label
             .font(.headline)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .foregroundStyle(useMint ? MatchTheme.petrol : .white)
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
             .frame(maxWidth: .infinity, minHeight: 56)
-            .background(useMint ? MatchTheme.mint : MatchTheme.petrol, in: shape)
-            .contentShape(shape)
-            .opacity(!isEnabled ? 0.46 : configuration.isPressed ? 0.8 : 1)
-            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.98 : 1)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -82,28 +95,23 @@ extension View {
     }
 
     func studyCard(stacked: Bool = false) -> some View {
-        let shape = RoundedRectangle(cornerRadius: stacked ? 32 : 24)
-        return foregroundStyle(.white)
-            .background(
-                LinearGradient(
-                    colors: [Color(red: 0.01, green: 0.31, blue: 0.35), MatchTheme.petrol],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ), in: shape
-            )
-            .overlay { shape.strokeBorder(MatchTheme.mint.opacity(0.16)) }
+        let corner: CGFloat = stacked ? 32 : 24
+        return foregroundStyle(MatchTheme.ink)
+            .surface(corner: corner)
             .background {
                 if stacked {
-                    shape.fill(Color(red: 0.22, green: 0.78, blue: 0.68))
+                    let shape = RoundedRectangle(cornerRadius: corner)
+                    shape.fill(MatchTheme.line)
                         .padding(.horizontal, 13)
                         .offset(y: -10)
                         .background {
-                            shape.fill(MatchTheme.mint.opacity(0.5))
+                            shape.fill(MatchTheme.line.opacity(0.55))
                                 .padding(.horizontal, 26)
                                 .offset(y: -19)
                         }
                 }
             }
-            .shadow(color: MatchTheme.petrol.opacity(0.12), radius: 14, y: 7)
+            .shadow(color: .black.opacity(0.06), radius: 14, y: 7)
             .padding(.top, stacked ? 19 : 0)
     }
 
@@ -119,26 +127,55 @@ extension View {
         buttonStyle(.plain)
             .labelStyle(.titleAndIcon)
             .font(.subheadline.weight(muted ? .medium : .semibold))
-            .foregroundStyle(muted ? MatchTheme.muted : MatchTheme.accent)
+            .foregroundStyle(muted ? MatchTheme.muted : MatchTheme.ink)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+struct CenteredContent: Layout {
+    let viewportHeight: CGFloat
+    let spacing: CGFloat
+    var centeringHeight: CGFloat? = nil
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let contentProposal = ProposedViewSize(width: width, height: nil)
+        let mainHeight = subviews[0].sizeThatFits(contentProposal).height
+        let detailHeight = subviews[1].sizeThatFits(contentProposal).height
+        let detailSpace = detailHeight > 0 ? spacing + detailHeight : 0
+        return CGSize(width: width, height: max(viewportHeight, topInset(for: mainHeight) + mainHeight + detailSpace))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let contentProposal = ProposedViewSize(width: bounds.width, height: nil)
+        let mainHeight = subviews[0].sizeThatFits(contentProposal).height
+        let mainTop = bounds.minY + topInset(for: mainHeight)
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: mainTop), anchor: .top, proposal: contentProposal)
+        subviews[1].place(
+            at: CGPoint(x: bounds.midX, y: mainTop + mainHeight + spacing), anchor: .top, proposal: contentProposal
+        )
+    }
+
+    private func topInset(for mainHeight: CGFloat) -> CGFloat {
+        // Keep supporting content below the centered region without shifting it.
+        max(0, ((centeringHeight ?? viewportHeight) - mainHeight) / 2)
     }
 }
 
 struct MatchProgress: View {
     let count: Int
     let total: Int
-    var onPetrol = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let fraction = min(1, max(0, CGFloat(count) / CGFloat(max(1, total))))
         GeometryReader { proxy in
             Capsule()
-                .fill(onPetrol ? Color.white.opacity(0.18) : MatchTheme.line)
+                .fill(MatchTheme.line)
                 .overlay(alignment: .leading) {
                     Capsule()
-                        .fill(onPetrol ? MatchTheme.mint : MatchTheme.accent)
+                        .fill(MatchTheme.accent)
                         .frame(width: proxy.size.width * fraction)
                 }
         }
@@ -150,14 +187,13 @@ struct MatchProgress: View {
 
 struct TopicProgress: View {
     let topic: StudyTopic
-    var onPetrol = false
 
     var body: some View {
         VStack(spacing: 10) {
-            MatchProgress(count: topic.introducedWordCount, total: topic.wordCount, onPetrol: onPetrol)
+            MatchProgress(count: topic.introducedWordCount, total: topic.wordCount)
             Text("\(topic.introducedWordCount) / \(topic.wordCount) kelime")
                 .font(.subheadline.monospacedDigit().weight(.medium))
-                .foregroundStyle(onPetrol ? Color.white.opacity(0.85) : MatchTheme.muted)
+                .foregroundStyle(MatchTheme.muted)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Konu ilerlemesi")
@@ -170,7 +206,7 @@ extension StudyOutcome: Identifiable {
 
     var color: Color {
         switch self {
-        case .correct: MatchTheme.accent
+        case .correct: MatchTheme.success
         case .review: MatchTheme.warning
         case .wrong: MatchTheme.error
         }
