@@ -21,6 +21,8 @@ public class ApplicationDbContext(DbContextOptions<ApplicationDbContext> options
     public DbSet<StudySession> StudySessions => Set<StudySession>();
     public DbSet<StudySessionQuestion> StudySessionQuestions => Set<StudySessionQuestion>();
 
+    public DbSet<StudyQuestionReport> StudyQuestionReports => Set<StudyQuestionReport>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);

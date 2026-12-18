@@ -1096,6 +1096,99 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
+    public async Task ReportsPreserveQuestionSnapshotsAndAreIdempotentAcrossDevices()
+    {
+        using var phone = CreateClient();
+        var email = await RegisterAsync(phone);
+        var userId = await ReadUserIdAsync(email);
+        using var outsider = CreateClient();
+        await RegisterAsync(outsider);
+        const string options = "?questionPackage=1&endOfSessionRetry=1";
+        var session = await ReadJsonAsync(await PostAsync(phone, "/api/study-sessions/continue" + options, new { }));
+        var sessionId = session.GetProperty("sessionId").GetGuid();
+        var url = $"/api/study-sessions/{sessionId}";
+        var firstRoundCount = session.GetProperty("firstRoundQuestionCount").GetInt32();
+        var first = session.GetProperty("question");
+        var before = new ReportStudyQuestionRequest(
+            first.GetProperty("position").GetInt32(),
+            first.GetProperty("wordId").GetInt32(),
+            DateTimeOffset.UtcNow
+        );
+        using var denied = await PostAsync(outsider, url + "/reports", before);
+        Assert.Equal(HttpStatusCode.NotFound, denied.StatusCode);
+        using var noToken = await phone.PostAsJsonAsync(url + "/reports", before);
+        Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
+        using var saved = await PostAsync(phone, url + "/reports", before);
+        Assert.Equal(HttpStatusCode.NoContent, saved.StatusCode);
+
+        for (var position = 0; position < firstRoundCount; position++)
+        {
+            var packaged = session.GetProperty("questionPackage")[0];
+            var question = packaged.GetProperty("question");
+            var wordId = question.GetProperty("wordId").GetInt32();
+            var correct = packaged.GetProperty("correctIndex");
+            var selectedIndex = correct.ValueKind == JsonValueKind.Number
+                ? (correct.GetInt32() + 1) % question.GetProperty("options").GetArrayLength()
+                : (int?)null;
+            var rawAnswer = selectedIndex is null ? "  my wrong answer  " : null;
+            using var response = await PostAsync(phone, url + "/answers" + options, new
+            {
+                position, wordId, selectedIndex, writtenAnswer = rawAnswer,
+                expectedRevision = session.GetProperty("revision").GetString(),
+            });
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var receipt = await ReadJsonAsync(response);
+            Assert.Equal("Wrong", receipt.GetProperty("outcome").GetString());
+            session = receipt.GetProperty("session");
+            var report = new ReportStudyQuestionRequest(position, wordId, DateTimeOffset.UtcNow,
+                WrittenAnswer: rawAnswer, SelectedIndex: selectedIndex, Outcome: StudyOutcome.Wrong);
+            using var reported = await PostAsync(phone, url + "/reports", report);
+            Assert.Equal(HttpStatusCode.NoContent, reported.StatusCode);
+        }
+        var retry = session.GetProperty("question");
+        var retryReport = new ReportStudyQuestionRequest(
+            retry.GetProperty("position").GetInt32(), retry.GetProperty("wordId").GetInt32(),
+            DateTimeOffset.UtcNow
+        );
+        Assert.Equal(firstRoundCount, retryReport.Position);
+        using var otherDevice = CreateClient();
+        await LoginAsync(otherDevice, email);
+        using var repeated = await PostAsync(otherDevice, url + "/reports", before with { Draft = "changed" });
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        using var retrySaved = await PostAsync(phone, url + "/reports", retryReport);
+        Assert.Equal(HttpStatusCode.NoContent, retrySaved.StatusCode);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var reports = await db.StudyQuestionReports.Where(item => item.UserId == userId)
+            .OrderBy(item => item.Position).ToListAsync();
+        Assert.Equal(firstRoundCount + 1, reports.Count);
+        Assert.All(reports, item => Assert.False(string.IsNullOrWhiteSpace(item.ImportKey)));
+        using var firstSnapshot = JsonDocument.Parse(reports[0].Snapshot);
+        Assert.Equal(first.GetProperty("prompt").GetString(), firstSnapshot.RootElement.GetProperty("promptSnapshot").GetString());
+        Assert.Equal(JsonValueKind.Null, firstSnapshot.RootElement.GetProperty("reportedAnswer").GetProperty("outcome").ValueKind);
+        using var written = JsonDocument.Parse(reports.First(item =>
+            item.Snapshot.Contains("my wrong answer")).Snapshot);
+        Assert.Equal("  my wrong answer  ", written.RootElement.GetProperty("reportedAnswer").GetProperty("writtenAnswer").GetString());
+        Assert.Equal(JsonValueKind.Array, written.RootElement.GetProperty("acceptedAnswersSnapshot").ValueKind);
+        using var retrySnapshot = JsonDocument.Parse(reports[^1].Snapshot);
+        Assert.True(retrySnapshot.RootElement.GetProperty("isRetry").GetBoolean());
+
+        var username = await db.Users.Where(item => item.Id == userId).Select(item => item.UserName!).SingleAsync();
+        using var exported = new StringWriter();
+        await StudyReportCommand.RunAsync(db, ["reports", "export", username], exported);
+        using var export = JsonDocument.Parse(exported.ToString());
+        Assert.Equal(reports.Count, export.RootElement.GetArrayLength());
+        Assert.Equal(reports[0].ImportKey, export.RootElement[0].GetProperty("importKey").GetString());
+        using var reviewed = new StringWriter();
+        await StudyReportCommand.RunAsync(db, ["reports", "review", username, reports[0].Id.ToString()], reviewed);
+        using var pending = new StringWriter();
+        await StudyReportCommand.RunAsync(db, ["reports", "export", username], pending);
+        using var pendingExport = JsonDocument.Parse(pending.ToString());
+        Assert.Equal(reports.Count - 1, pendingExport.RootElement.GetArrayLength());
+    }
+
+    [Fact]
     public async Task FailedQuestionsRemainInAnOptedInSessionAcrossRetriesAndTakeover()
     {
         using var phone = CreateClient();

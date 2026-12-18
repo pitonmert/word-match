@@ -98,6 +98,19 @@ kelime bazlı tutulduğu için bu düzeltmeler mevcut ilerlemeyi etkilemez.
 Kaynaktan kaldırılan konular silinmez, `Retired` işaretlenir ve planlamada
 görünmez.
 
+### Soru bildirimleri
+
+iPhone'da bayrakla işaretlenen sorular, özgün soru ve cevap verileriyle veritabanında saklanır.
+API komut satırındaki inceleme işlemleri kullanıcı adına göre sınırlandırılır:
+
+```bash
+dotnet run --project WordMatch.API -- reports export <username>
+dotnet run --project WordMatch.API -- reports review <username> <report-id>
+```
+
+İlk komut bekleyen bildirimleri JSON olarak verir. İkinci komut seçilen kaydı incelendi
+olarak işaretler. İçerik düzeltmeleri için `ImportKey` ile `Content/Words.csv` dosyasında ilgili satırı bulun.
+
 ## Kullanım
 
 API ve istemciyi iki ayrı terminalde başlatın:

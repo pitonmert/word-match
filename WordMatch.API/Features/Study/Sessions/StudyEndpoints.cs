@@ -145,6 +145,26 @@ public static class StudyEndpoints
 
         sessions
             .MapPost(
+                "/{sessionId:guid}/reports",
+                async (
+                    Guid sessionId,
+                    ReportStudyQuestionRequest request,
+                    ClaimsPrincipal principal,
+                    StudyService service,
+                    CancellationToken cancellationToken
+                ) =>
+                    await ExecuteResultAsync(async () =>
+                    {
+                        await service.ReportQuestionAsync(
+                            GetUserId(principal), sessionId, request, cancellationToken
+                        );
+                        return Results.NoContent();
+                    })
+            )
+            .AddEndpointFilter<AntiforgeryValidationFilter>();
+
+        sessions
+            .MapPost(
                 "/{sessionId:guid}/deferrals",
                 async (
                     Guid sessionId,

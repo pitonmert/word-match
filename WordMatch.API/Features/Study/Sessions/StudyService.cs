@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using WordMatch.API.Data;
@@ -694,6 +696,93 @@ public sealed class StudyService(
 
         MasteryScheduler.Apply(existingMastery, outcome, now);
     }
+
+    public async Task ReportQuestionAsync(
+        string userId,
+        Guid sessionId,
+        ReportStudyQuestionRequest request,
+        CancellationToken cancellationToken
+    )
+    {
+        if (request.Position < 0 || request.WordId <= 0 ||
+            request.Draft?.Length > 4000 || request.WrittenAnswer?.Length > 4000 ||
+            request.CapturedAtUtc == default)
+            throw new StudyValidationException("Soru bildirimi geçersiz.");
+
+        var session = await db.StudySessions.AsNoTracking()
+            .Include(item => item.CurriculumTopic)
+            .SingleOrDefaultAsync(item => item.Id == sessionId && item.UserId == userId, cancellationToken)
+            ?? throw new StudyNotFoundException();
+        var existing = await db.StudyQuestionReports.AsNoTracking().AnyAsync(
+            item => item.StudySessionId == sessionId && item.Position == request.Position,
+            cancellationToken
+        );
+        if (existing)
+            return;
+
+        var question = await db.StudySessionQuestions.AsNoTracking()
+            .Include(item => item.Word)
+            .SingleOrDefaultAsync(item => item.StudySessionId == sessionId &&
+                item.Position == request.Position && item.WordId == request.WordId, cancellationToken);
+        if (question is null || (request.Outcome is not null && question.Outcome is null))
+            throw new StudyConflictException("Soru henüz eşitlenmedi.", "study_report_waiting_for_question");
+        if (request.SelectedIndex is int index &&
+            (question.Options is null || index < 0 || index >= question.Options.Length))
+            throw new StudyValidationException("Soru bildirimi geçersiz.");
+
+        var now = timeProvider.GetUtcNow();
+        var snapshot = JsonSerializer.Serialize(new
+        {
+            session.Mode,
+            SessionTopic = session.CurriculumTopic is null ? null : new
+            {
+                session.CurriculumTopic.Level,
+                session.CurriculumTopic.Topic,
+            },
+            question.Dimension,
+            question.Kind,
+            question.EnglishSnapshot,
+            question.PromptSnapshot,
+            question.CorrectAnswerSnapshot,
+            question.Options,
+            question.CorrectIndex,
+            question.AcceptedAnswersSnapshot,
+            question.IsRetry,
+            question.IsIntroduction,
+            SourceWord = new
+            {
+                question.Word.ImportKey,
+                question.Word.English,
+                question.Word.TurkishTranslations,
+                question.Word.PartOfSpeech,
+                question.Word.Level,
+                question.Word.Topic,
+            },
+            ReportedAnswer = new
+            {
+                request.Draft,
+                request.WrittenAnswer,
+                request.SelectedIndex,
+                SelectedOption = request.SelectedIndex is int selected ? question.Options![selected] : null,
+                request.Outcome,
+            },
+            ServerAnswer = new { question.SelectedIndex, question.SelectedText, question.Outcome, question.AnsweredAtUtc },
+        }, ReportJsonOptions);
+
+        // The same attempt can be marked on two devices or resent after a lost response.
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO "StudyQuestionReports"
+              ("Id", "UserId", "StudySessionId", "Position", "WordId", "ImportKey", "Snapshot", "CapturedAtUtc", "ReceivedAtUtc")
+            VALUES ({Guid.NewGuid()}, {userId}, {sessionId}, {request.Position}, {request.WordId},
+              {question.Word.ImportKey}, CAST({snapshot} AS jsonb), {request.CapturedAtUtc.ToUniversalTime()}, {now})
+            ON CONFLICT ("StudySessionId", "Position") DO NOTHING
+            """, cancellationToken);
+    }
+
+    private static readonly JsonSerializerOptions ReportJsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private async Task<StudyAnswerResponse> ToAnswerResponseAsync(
         string userId,

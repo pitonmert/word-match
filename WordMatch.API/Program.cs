@@ -127,6 +127,13 @@ builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
 
+if (args.Length > 0 && args[0] == "reports")
+{
+    using var scope = app.Services.CreateScope();
+    await StudyReportCommand.RunAsync(scope.ServiceProvider.GetRequiredService<ApplicationDbContext>(), args, Console.Out);
+    return;
+}
+
 if (args is ["bootstrap", "words"])
 {
     using var scope = app.Services.CreateScope();

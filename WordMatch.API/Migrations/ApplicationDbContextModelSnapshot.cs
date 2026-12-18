@@ -299,6 +299,52 @@ namespace WordMatch.API.Migrations
                         });
                 });
 
+            modelBuilder.Entity("WordMatch.API.Features.Study.StudyQuestionReport", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CapturedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ImportKey")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ReceivedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("ReviewedAtUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Snapshot")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<Guid>("StudySessionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("UserId")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<int>("WordId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StudySessionId", "Position")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "ReviewedAtUtc");
+
+                    b.ToTable("StudyQuestionReports");
+                });
+
             modelBuilder.Entity("WordMatch.API.Features.Study.StudySession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -674,6 +720,17 @@ namespace WordMatch.API.Migrations
                     b.Navigation("CurriculumTopic");
 
                     b.Navigation("Word");
+                });
+
+            modelBuilder.Entity("WordMatch.API.Features.Study.StudyQuestionReport", b =>
+                {
+                    b.HasOne("WordMatch.API.Features.Auth.ApplicationUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("WordMatch.API.Features.Study.StudySession", b =>
