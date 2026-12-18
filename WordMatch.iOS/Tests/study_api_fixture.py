@@ -39,6 +39,7 @@ class StudyFixture:
         self.unavailable = False
         self.answers_offline = scenario in ("queued", "end-retry")
         self.last_receipt = None
+        self.reports = {}
         self.foreign = scenario == "takeover"
         self.next_work = "Topic"
         self.start("Topic" if self.foreign else None)
@@ -202,6 +203,8 @@ class Handler(BaseHTTPRequestHandler):
                              "releases": fixture.release_requests, "sessionReads": fixture.session_reads,
                              "antiforgeryRequests": fixture.token_number,
                              "antiforgeryRejections": fixture.antiforgery_rejections})
+        elif self.route == "/__test/reports":
+            self.reply(200, list(fixture.reports.values()))
         elif self.route == "/api/auth/antiforgery":
             fixture.token_number += 1
             fixture.token = f"fixture-token-{fixture.token_number}"
@@ -277,6 +280,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(201, fixture.snapshot())
         elif path == f"{current}/answers" and fixture.mode:
             self.reply(*fixture.answer(body))
+        elif path == f"{current}/reports" and fixture.mode:
+            if fixture.answers_offline:
+                return self.reply(503)
+            position = body["position"]
+            if position >= len(fixture.questions) or (body.get("outcome") and position >= len(fixture.results)):
+                return self.reply(409, {"code": "study_report_waiting_for_question"})
+            fixture.reports.setdefault(position, body)
+            self.reply(204)
         elif path == f"{current}/deferrals" and fixture.mode and not fixture.completed:
             if body != {"dimension": "WrittenRecall"}:
                 return self.reply(400)

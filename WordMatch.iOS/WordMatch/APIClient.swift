@@ -97,6 +97,13 @@ final class APIClient {
         return try decode(StudySession.self, from: await mutate(url, body: body))
     }
 
+    func reportQuestion(_ report: StudyQuestionReport) async throws {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let url = studySessionURL(report.sessionId).appending(path: "reports")
+        _ = try await mutate(url, body: encoder.encode(report))
+    }
+
     func continueStudy(after sessionID: UUID) async throws -> StudySession {
         let url = questionPackageURL(studySessionURL(sessionID).appending(path: "continue"))
         return try decode(StudySession.self, from: await mutate(url))

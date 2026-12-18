@@ -16,6 +16,7 @@ struct StudySessionView: View {
         session: StudySession,
         client: APIClient,
         answerQueue: StudyAnswerQueue,
+        reportQueue: StudyReportQueue,
         onClose: @escaping () -> Void,
         onSessionExpired: @escaping () -> Void
     ) {
@@ -24,6 +25,7 @@ struct StudySessionView: View {
             session: session,
             client: client,
             answerQueue: answerQueue,
+            reportQueue: reportQueue,
             onClose: onClose,
             onSessionExpired: onSessionExpired
         ))
@@ -216,6 +218,22 @@ struct StudySessionView: View {
                 .fixedSize()
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(firstRoundTotal) sorudan \(firstRoundAnswered) tanesi cevaplandı")
+            }
+
+            if let question = model.displayedQuestion {
+                let marked = model.reportQueue.contains(sessionId: model.session.id, position: question.position)
+                let sent = model.reportQueue.isSent(sessionId: model.session.id, position: question.position)
+                Button(action: model.reportQuestion) {
+                    Image(systemName: marked ? "flag.fill" : "flag")
+                        .foregroundStyle(marked ? MatchTheme.accent : MatchTheme.ink)
+                        .frame(width: 44, height: 44)
+                        .surface(corner: 22)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Soruyu incelemeye ekle")
+                .accessibilityValue(marked ? (sent ? "Kaydedildi" : "Gönderilmeyi bekliyor") : "")
+                .accessibilityIdentifier("study.report")
+                .disabled(marked || model.operationInProgress)
             }
         }
         .buttonStyle(.plain)

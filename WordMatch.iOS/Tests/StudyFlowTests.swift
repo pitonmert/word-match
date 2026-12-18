@@ -168,6 +168,60 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testQuestionReportsAreSavedOfflineWithTheDisplayedAttempt() async throws {
+        let app = try await signIn(scenario: "end-retry")
+        tap("Başla", in: app)
+        let flag = app.buttons["study.report"]
+        tap("study.option.1", in: app)
+        XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 5))
+        tap("study.report", in: app)
+        XCTAssertEqual(flag.value as? String, "Gönderilmeyi bekliyor")
+        XCTAssertFalse(flag.isEnabled)
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.textFields["study.writtenAnswer"].waitForExistence(timeout: 5))
+        app.typeText("my draft")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.exists)
+        tap("study.report", in: app)
+        XCTAssertEqual(flag.value as? String, "Gönderilmeyi bekliyor")
+        XCTAssertTrue(keyboard.exists)
+        XCTAssertEqual(app.textFields["study.writtenAnswer"].value as? String, "my draft")
+        tap("Cevabı göster", in: app)
+        tap("Tekrara geç", in: app)
+        XCTAssertTrue(app.staticTexts["study.retry.remaining"].waitForExistence(timeout: 5))
+        tap("study.report", in: app)
+        XCTAssertFalse(flag.isEnabled)
+        app.terminate()
+        app.launch()
+        tap("Devam et", in: app)
+        XCTAssertTrue(flag.waitForExistence(timeout: 5))
+        XCTAssertEqual(flag.value as? String, "Gönderilmeyi bekliyor")
+        _ = try await fixture("reconnect", method: "POST")
+        var reports: [ReportCapture] = []
+        for _ in 0..<25 {
+            reports = try JSONDecoder().decode([ReportCapture].self, from: await fixture("reports"))
+            if reports.count == 3 { break }
+            try await Task.sleep(for: .seconds(2))
+        }
+        XCTAssertEqual(reports.count, 3)
+        let choice = try XCTUnwrap(reports.first { $0.position == 0 })
+        XCTAssertEqual(choice.selectedIndex, 1)
+        XCTAssertEqual(choice.outcome, "Wrong")
+        let draft = try XCTUnwrap(reports.first { $0.position == 1 })
+        XCTAssertEqual(draft.draft, "my draft")
+        XCTAssertNil(draft.outcome)
+        XCTAssertTrue(reports.contains { $0.position == 2 && $0.outcome == nil })
+        XCTAssertTrue(app.staticTexts["study.retry.remaining"].exists)
+    }
+
+    private struct ReportCapture: Decodable {
+        let position: Int
+        let selectedIndex: Int?
+        let outcome: String?
+        let draft: String?
+    }
+
+    @MainActor
     func testAllCorrectSkipsTheRetryRound() async throws {
         let app = try await signIn(scenario: "end-retry-correct")
         tap("Başla", in: app)

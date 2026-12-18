@@ -8,6 +8,7 @@ struct StudyHomeView: View {
     let onSessionExpired: () -> Void
 
     @State private var answerQueue: StudyAnswerQueue
+    @State private var reportQueue: StudyReportQueue
     @State private var state = LoadState.loading
     @State private var isOpeningSession = false
     @State private var actionError: String?
@@ -27,6 +28,7 @@ struct StudyHomeView: View {
         self.onSignOut = onSignOut
         self.onSessionExpired = onSessionExpired
         _answerQueue = State(initialValue: StudyAnswerQueue(client: client, userId: user.userId))
+        _reportQueue = State(initialValue: StudyReportQueue(client: client, userId: user.userId))
     }
 
     var body: some View {
@@ -72,6 +74,7 @@ struct StudyHomeView: View {
                 session: session,
                 client: client,
                 answerQueue: answerQueue,
+                reportQueue: reportQueue,
                 onClose: { openedSession = nil },
                 onSessionExpired: expireSession
             )
@@ -93,6 +96,7 @@ struct StudyHomeView: View {
                 Text(username)
                 Button("Çıkış yap", systemImage: "rectangle.portrait.and.arrow.right") {
                     answerQueue.pause()
+                    reportQueue.pause()
                     onSignOut()
                 }
             } label: {
@@ -285,6 +289,7 @@ struct StudyHomeView: View {
             var overview = try await client.studyOverview()
             try Task.checkCancellation()
             answerQueue.synchronizeIfOwned(overview)
+            reportQueue.retry()
             if openResumableSession, overview.nextAction?.kind == .resume,
                 let id = overview.nextAction?.sessionId
             {
@@ -336,6 +341,7 @@ struct StudyHomeView: View {
 
     private func expireSession() {
         answerQueue.pause()
+        reportQueue.pause()
         onSessionExpired()
     }
 

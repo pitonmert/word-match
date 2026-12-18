@@ -6,6 +6,7 @@ import Observation
 final class StudySessionModel {
     private let client: APIClient
     let answerQueue: StudyAnswerQueue
+    let reportQueue: StudyReportQueue
     private let onClose: () -> Void
     private let onSessionExpired: () -> Void
 
@@ -23,12 +24,14 @@ final class StudySessionModel {
         session: StudySession,
         client: APIClient,
         answerQueue: StudyAnswerQueue,
+        reportQueue: StudyReportQueue,
         onClose: @escaping () -> Void,
         onSessionExpired: @escaping () -> Void
     ) {
         self.serverSession = session
         self.client = client
         self.answerQueue = answerQueue
+        self.reportQueue = reportQueue
         self.onClose = onClose
         self.onSessionExpired = onSessionExpired
     }
@@ -62,6 +65,21 @@ final class StudySessionModel {
     func advance() {
         guard !isBlocked else { return }
         feedback = nil
+    }
+
+    func reportQuestion() {
+        guard let question = displayedQuestion,
+              !reportQueue.contains(sessionId: session.id, position: question.position) else { return }
+        do {
+            try reportQueue.append(StudyQuestionReport(
+                sessionId: session.id, position: question.position, wordId: question.wordId,
+                capturedAtUtc: Date(), draft: feedback == nil && question.kind == .written ? draft : nil,
+                writtenAnswer: question.kind == .written ? feedback?.selectedAnswer : nil,
+                selectedIndex: feedback?.selectedIndex, outcome: feedback?.outcome
+            ))
+        } catch {
+            errorMessage = "Soru işaretlenemedi. Yeniden dene."
+        }
     }
 
     var trimmedDraft: String {
@@ -151,6 +169,7 @@ final class StudySessionModel {
 
     func requestSync() {
         guard !isClosing else { return }
+        reportQueue.retry()
         if hasPendingAnswers {
             answerQueue.retry()
             return

@@ -33,6 +33,18 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.3.3](https://github.com/pitonmert/word-match/releases/tag/v0.3.3) - 2026-12-18
+
+### Added
+
+- Flag study questions on iPhone for later content review, including offline.
+- Save the original question, possible answers, submitted response and CSV import key.
+- Export pending reports and mark reviewed reports from the API command line.
+
+### Changed
+
+- Show accepted written answers in one consistent section after incorrect or revealed answers.
+
 ## [v0.3.2](https://github.com/pitonmert/word-match/releases/tag/v0.3.2) - 2026-12-17
 
 ### Changed
