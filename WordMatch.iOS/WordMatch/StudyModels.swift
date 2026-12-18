@@ -161,7 +161,7 @@ enum StudyOutcome: String, Codable, CaseIterable, Sendable {
     var title: String {
         switch self {
         case .correct: "Doğru"
-        case .review: "Bilmiyorum"
+        case .review: "Cevap gösterildi"
         case .wrong: "Yanlış"
         }
     }

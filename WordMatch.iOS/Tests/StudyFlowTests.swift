@@ -45,10 +45,11 @@ final class StudyFlowTests: XCTestCase {
         capture("written", in: app)
         XCTAssertTrue(reveal.isHittable)
         reveal.tap()
-        let revealed = app.staticTexts["Doğru cevap: explain"]
+        let revealed = app.staticTexts["explain"]
         XCTAssertTrue(revealed.waitForExistence(timeout: 8))
         let revealStatus = app.descendants(matching: .any)["study.writtenFeedback"]
-        XCTAssertEqual(revealStatus.label, "Bilmiyorum")
+        XCTAssertEqual(revealStatus.label, "Cevap gösterildi")
+        XCTAssertTrue(app.staticTexts["Doğru cevap"].exists)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertEqual(prompt.frame.minY, promptY, accuracy: 1)
         XCTAssertEqual(app.buttons["Sonuçları gör"].frame.midY, submitFrame.midY, accuracy: 1)
@@ -61,7 +62,7 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.buttons["study.results.Review"].value as? String, "1 cevap")
         tap("study.results.Review", in: app)
-        XCTAssertTrue(app.navigationBars["Bilmiyorum"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.navigationBars["Cevap gösterildi"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "explain")).firstMatch.exists)
         tap("Kapat", in: app)
 
@@ -217,7 +218,7 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         XCTAssertGreaterThanOrEqual(app.buttons["Cevabı göster"].frame.height, 44)
         XCTAssertGreaterThanOrEqual(app.buttons["Şimdi yazamam"].frame.height, 44)
-        app.typeText("CAT ")
+        app.typeText("domestic cat ")
         let editorX = field.frame.midX
         let editorY = field.frame.minY
         let actionY = app.buttons["Cevabı gönder"].frame.midY
@@ -228,12 +229,14 @@ final class StudyFlowTests: XCTestCase {
         tap("Cevabı gönder", in: app)
         XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 8))
         XCTAssertTrue(keyboard.exists)
-        XCTAssertEqual(feedback.label, "CAT ")
+        XCTAssertEqual(feedback.label, "domestic cat ")
         XCTAssertEqual(feedback.value as? String, "Doğru")
         XCTAssertEqual(feedback.frame.midX, editorX, accuracy: 1)
         XCTAssertEqual(feedback.frame.minY, editorY, accuracy: 1)
         XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, actionY, accuracy: 1)
         XCTAssertEqual(app.staticTexts["kedi"].frame.minY, promptY, accuracy: 1)
+        XCTAssertFalse(app.staticTexts["Kabul edilen cevaplar"].exists)
+        XCTAssertFalse(app.staticTexts["Doğru cevap"].exists)
 
         tap("Sonraki soru", in: app)
         XCTAssertTrue(app.staticTexts["köpek"].waitForExistence(timeout: 5))
@@ -251,7 +254,8 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["Şimdi yazamam"].exists)
         XCTAssertEqual(feedback.frame.midX, editorX, accuracy: 1)
         XCTAssertEqual(feedback.frame.minY, editorY, accuracy: 1)
-        XCTAssertTrue(app.staticTexts["Doğru cevap: dog"].exists)
+        XCTAssertTrue(app.staticTexts["Doğru cevap"].exists)
+        XCTAssertTrue(app.staticTexts["dog"].exists)
         XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, actionY, accuracy: 1)
         XCTAssertEqual(app.staticTexts["köpek"].frame.minY, promptY, accuracy: 1)
         XCTAssertGreaterThanOrEqual(app.scrollViews.firstMatch.frame.height - wrongAnswerViewport, 44)
@@ -262,7 +266,7 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "bird")
         tap("Cevabı gönder", in: app)
         XCTAssertTrue(app.buttons["Sonraki soru"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.staticTexts["Doğru cevap: bird"].exists)
+        XCTAssertFalse(app.staticTexts["Doğru cevap"].exists)
         XCTAssertTrue(keyboard.exists)
         XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, actionY, accuracy: 1)
         tap("Sonraki soru", in: app)
@@ -274,7 +278,7 @@ final class StudyFlowTests: XCTestCase {
 
     @MainActor
     func testWrittenAlternativesWrapBelowTheAnswerAtAccessibilityTextSize() async throws {
-        let app = try await signIn(scenario: "consecutive-writing", launchArguments: [
+        let app = try await signIn(scenario: "written-alternatives", launchArguments: [
             "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
         ])
         tap("Başla", in: app)
@@ -282,27 +286,49 @@ final class StudyFlowTests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        app.typeText("cat")
+        app.typeText("horse")
         let editorY = field.frame.minY
         let actionY = app.buttons["Cevabı gönder"].frame.midY
         tap("Cevabı gönder", in: app)
 
         let feedback = app.descendants(matching: .any)["study.writtenFeedback"]
         XCTAssertTrue(feedback.waitForExistence(timeout: 8))
-        XCTAssertEqual(feedback.label, "cat")
+        XCTAssertEqual(feedback.label, "horse")
         XCTAssertEqual(feedback.frame.minY, editorY, accuracy: 1)
         XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, actionY, accuracy: 1)
-        let alternatives = app.staticTexts[
-            "Doğru cevap: cat, domestic cat, house cat, domesticated feline, domestic short-haired cat"
-        ]
-        XCTAssertTrue(alternatives.exists)
-        let alternativesY = alternatives.frame.minY
-        XCTAssertGreaterThanOrEqual(alternativesY, feedback.frame.maxY)
-        XCTAssertGreaterThan(alternatives.frame.height, feedback.frame.height * 2)
+        let heading = app.staticTexts["Kabul edilen cevaplar"]
+        let firstAnswer = app.staticTexts["cat"]
+        let lastAnswer = app.staticTexts["domestic short-haired cat"]
+        XCTAssertTrue(heading.exists)
+        XCTAssertTrue(firstAnswer.exists)
+        XCTAssertTrue(lastAnswer.exists)
+        XCTAssertGreaterThanOrEqual(heading.frame.minY, feedback.frame.maxY)
+        let lastAnswerY = lastAnswer.frame.minY
+        XCTAssertGreaterThan(lastAnswerY, firstAnswer.frame.maxY)
         app.scrollViews.firstMatch.swipeUp()
-        XCTAssertLessThan(alternatives.frame.minY, alternativesY)
+        XCTAssertLessThan(lastAnswer.frame.minY, lastAnswerY)
+        XCTAssertTrue(lastAnswer.isHittable)
         XCTAssertTrue(keyboard.exists)
         XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, actionY, accuracy: 1)
+
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.staticTexts["ev kedisi"].waitForExistence(timeout: 5))
+        let reveal = app.buttons["Cevabı göster"]
+        for _ in 0..<4 where !reveal.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        XCTAssertTrue(reveal.isHittable)
+        let revealEditorY = field.frame.minY
+        let revealActionY = app.buttons["Cevabı gönder"].frame.midY
+        reveal.tap()
+        XCTAssertTrue(heading.waitForExistence(timeout: 5))
+        XCTAssertEqual(feedback.label, "Cevap gösterildi")
+        XCTAssertTrue(firstAnswer.exists)
+        XCTAssertTrue(lastAnswer.exists)
+        XCTAssertGreaterThanOrEqual(heading.frame.minY, feedback.frame.maxY)
+        XCTAssertEqual(feedback.frame.minY, revealEditorY, accuracy: 1)
+        XCTAssertEqual(app.buttons["Sonraki soru"].frame.midY, revealActionY, accuracy: 1)
+        XCTAssertTrue(keyboard.exists)
     }
 
     @MainActor
@@ -331,7 +357,7 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertEqual(field.value as? String, "example")
         capture("after-retry", in: app)
         tap("Cevabı gönder", in: app)
-        XCTAssertTrue(app.staticTexts["Doğru cevap: explain"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["explain"].waitForExistence(timeout: 8))
         tap("Sonuçları gör", in: app)
         XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
         XCTAssertEqual(app.buttons["study.results.Wrong"].value as? String, "1 cevap")
@@ -405,7 +431,7 @@ final class StudyFlowTests: XCTestCase {
         tap("Cevabı göster", in: app)
         let shown = app.descendants(matching: .any)["study.optionResult.0"]
         XCTAssertTrue(shown.waitForExistence(timeout: 8))
-        XCTAssertEqual(shown.value as? String, "Bilmiyorum")
+        XCTAssertEqual(shown.value as? String, "Cevap gösterildi")
         XCTAssertTrue(app.buttons["Sonuçları gör"].waitForExistence(timeout: 8))
 
         XCUIDevice.shared.press(.home)
@@ -571,7 +597,7 @@ final class StudyFlowTests: XCTestCase {
         tap("study.results.Review", in: app)
         let empty = app.staticTexts["Bu kategoride cevap yok."]
         XCTAssertTrue(empty.waitForExistence(timeout: 5))
-        dragSheet(in: app, from: app.navigationBars["Bilmiyorum"], to: 0.96)
+        dragSheet(in: app, from: app.navigationBars["Cevap gösterildi"], to: 0.96)
         XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
         XCTAssertEqual(home.frame.midY, homeY, accuracy: 1)
 

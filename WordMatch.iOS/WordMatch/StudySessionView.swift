@@ -133,7 +133,12 @@ struct StudySessionView: View {
             }
         } else if let question = model.displayedQuestion {
             if let feedback = model.feedback {
-                if question.kind == .written ? feedback.showsWrittenCorrections : feedback.correctIndex == nil {
+                if question.kind == .written {
+                    let corrections = feedback.writtenCorrections
+                    if !corrections.isEmpty {
+                        writtenCorrections(corrections)
+                    }
+                } else if feedback.correctIndex == nil {
                     correctAnswer(feedback.correctAnswer)
                 }
             } else if question.kind == .written && dynamicTypeSize.isAccessibilitySize {
@@ -330,7 +335,9 @@ struct StudySessionView: View {
     private func writtenContent(_ question: StudyQuestion) -> some View {
         let feedback = model.feedback
         let outcome = feedback?.outcome
-        let text = feedback.map { $0.selectedAnswer ?? $0.outcome.title } ?? model.draft
+        let text = feedback.map {
+            $0.outcome == .review ? $0.outcome.title : ($0.selectedAnswer ?? "")
+        } ?? model.draft
         let canEdit = feedback == nil && !model.isBlocked
         return WrittenAnswerField(
             text: text,
@@ -347,7 +354,7 @@ struct StudySessionView: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityAddTraits(.isStaticText)
                     .accessibilityLabel(text)
-                    .accessibilityValue(outcome.title)
+                    .accessibilityValue(outcome == .review ? "" : outcome.title)
                     .accessibilityIdentifier("study.writtenFeedback")
             }
         }
@@ -357,7 +364,7 @@ struct StudySessionView: View {
         .surface(border: outcome?.color ?? (isWriting ? MatchTheme.accent : nil))
         .overlay(alignment: .trailing) {
             if let outcome {
-                Image(systemName: outcome.symbol)
+                Image(systemName: outcome == .review ? "eye.fill" : outcome.symbol)
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(outcome.color)
                     .padding(.trailing, 16)
@@ -385,6 +392,25 @@ struct StudySessionView: View {
             }
             .disabled(model.hasPendingAnswers)
         }
+    }
+
+    private func writtenCorrections(_ answers: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(answers.count == 1 ? "Doğru cevap" : "Kabul edilen cevaplar")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(MatchTheme.muted)
+                .accessibilityAddTraits(.isHeader)
+            ForEach(answers.indices, id: \.self) { index in
+                Text(answers[index])
+                    .font(.headline)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .surface()
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("study.writtenCorrections")
     }
 
     private func correctAnswer(_ answer: String) -> some View {
@@ -542,6 +568,8 @@ private struct WrittenAnswerField: UIViewRepresentable {
             }
         }
         field.textColor = UIColor(outcome == .review ? MatchTheme.warning : MatchTheme.ink)
+        field.adjustsFontSizeToFitWidth = outcome == .review
+        field.minimumFontSize = 14
         field.tintColor = outcome == nil ? UIColor(MatchTheme.accent) : .clear
         field.isAccessibilityElement = outcome == nil
         field.wantsFocus = isFocused

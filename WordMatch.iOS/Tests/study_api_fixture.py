@@ -46,7 +46,7 @@ class StudyFixture:
     def start(self, mode):
         self.mode = mode
         self.session_id = REVIEW_ID if mode == "Review" else TOPIC_ID
-        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives"):
             self.session_id = str(uuid4())
         self.completed = False
         self.results = []
@@ -54,6 +54,8 @@ class StudyFixture:
             self.questions = [WRITTEN]
         elif self.scenario == "consecutive-writing":
             self.questions = [("kedi", CAT_FEEDBACK, []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
+        elif self.scenario == "written-alternatives":
+            self.questions = [("kedi", CAT_FEEDBACK, []), ("ev kedisi", CAT_FEEDBACK, []), CHOICE]
         elif self.scenario in ("restore", "offline-results"):
             self.questions = [CHOICE]
         elif self.scenario == "visual":
@@ -116,7 +118,7 @@ class StudyFixture:
         }
         if self.scenario in ("end-retry", "end-retry-correct"):
             session["firstRoundQuestionCount"] = self.first_round_count
-        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives"):
             session["revision"] = str(len(self.results))
             session["questionPackage"] = []
             for index in range(len(self.results), len(self.questions)):
@@ -125,7 +127,7 @@ class StudyFixture:
                 session["questionPackage"].append({
                     "question": question, "correctAnswer": correct,
                     "correctIndex": options.index(correct) if options else None,
-                    "acceptedAnswers": None if options else [correct],
+                    "acceptedAnswers": None if options else CAT_ANSWERS if correct == CAT_FEEDBACK else [correct],
                 })
         return session
 

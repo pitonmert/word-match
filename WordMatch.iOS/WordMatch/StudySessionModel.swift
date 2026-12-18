@@ -82,7 +82,8 @@ final class StudySessionModel {
                 feedback = Feedback(
                     question: question, outcome: result.outcome,
                     correctAnswer: result.correctAnswer, selectedAnswer: submittedDraft ?? result.selectedAnswer,
-                    correctIndex: packaged.correctIndex, selectedIndex: selectedIndex
+                    correctIndex: packaged.correctIndex, selectedIndex: selectedIndex,
+                    acceptedAnswers: packaged.acceptedAnswers
                 )
             } catch {
                 errorMessage = "Cevap cihazda kaydedilemedi. Yeniden dene."
@@ -104,7 +105,7 @@ final class StudySessionModel {
                 question: question, outcome: answer.outcome,
                 correctAnswer: answer.correctAnswer, selectedAnswer: submittedDraft ?? selected,
                 correctIndex: answer.correctIndex ?? question.options.firstIndex(of: answer.correctAnswer),
-                selectedIndex: answer.selectedIndex
+                selectedIndex: answer.selectedIndex, acceptedAnswers: nil
             )
         }
     }
@@ -202,7 +203,8 @@ final class StudySessionModel {
                         question: question, outcome: result.outcome,
                         correctAnswer: result.correctAnswer, selectedAnswer: submittedDraft ?? result.selectedAnswer,
                         correctIndex: question.options.firstIndex(of: result.correctAnswer),
-                        selectedIndex: result.selectedAnswer.flatMap { question.options.firstIndex(of: $0) }
+                        selectedIndex: result.selectedAnswer.flatMap { question.options.firstIndex(of: $0) },
+                        acceptedAnswers: nil
                     )
                 }
             }
@@ -278,11 +280,12 @@ final class StudySessionModel {
         let correctIndex: Int?
         let selectedIndex: Int?
 
-        var showsWrittenCorrections: Bool {
-            guard outcome == .correct, let selectedAnswer else { return true }
-            let entered = selectedAnswer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            let accepted = correctAnswer.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            return entered.caseInsensitiveCompare(accepted) != .orderedSame
+        let acceptedAnswers: [String]?
+
+        var writtenCorrections: [String] {
+            guard outcome != .correct else { return [] }
+            if let acceptedAnswers, !acceptedAnswers.isEmpty { return acceptedAnswers }
+            return [correctAnswer]
         }
 
         func optionOutcome(at index: Int) -> StudyOutcome? {
