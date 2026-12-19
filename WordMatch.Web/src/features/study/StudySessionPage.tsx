@@ -4,8 +4,9 @@ import {
   useRef,
   useState,
   type RefObject,
+  type ReactNode,
 } from "react";
-import { RefreshCw, TriangleAlert } from "lucide-react";
+import { Flag, RefreshCw, TriangleAlert } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Link,
@@ -48,7 +49,8 @@ import {
   studyOverviewQueryKey,
   type StudyQuestion,
   type StudySession,
-  type StudySummary,
+  reportStudyQuestion,
+  type QuestionReport,
 } from "@/features/study/api/study";
 import { useStudySession } from "@/features/study/hooks/useStudySession";
 import { getTopicLabel } from "@/lib/displayLabels";
@@ -104,7 +106,7 @@ function StudySessionContent({
   }
 
   if (!study.session.question) return <Navigate replace to="/" />;
-  return <StudyQuestionCard study={study} />;
+  return <StudyQuestionCard key={sessionId} study={study} />;
 }
 
 type StudyState = ReturnType<typeof useStudySession>;
@@ -136,8 +138,60 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
     session.firstRoundQuestionCount === undefined &&
     !hasAnswered &&
     study.phase === "answering";
-  const shouldAutomaticallyAdvance = answerOutcome === "Correct";
-  const resultGroups = toStudyResultGroups(displaySession.summary);
+  const firstRound = session.firstRoundQuestionCount;
+  const inRetry = firstRound !== undefined && question.position >= firstRound;
+  const entersRetry =
+    firstRound !== undefined &&
+    !inRetry &&
+    (study.pendingSession?.question?.position ?? -1) >= firstRound;
+  const resultGroups = toStudyResultGroups(displaySession);
+  const report = useMutation({
+    mutationFn: (snapshot: QuestionReport) =>
+      reportStudyQuestion(session.sessionId, snapshot),
+    retry: (count, error) =>
+      count < 2 &&
+      (!(error instanceof ApiError) ||
+        error.status >= 500 ||
+        error.code === "study_report_waiting_for_question"),
+  });
+  const marked = report.variables?.position === question.position;
+  const reportFailed = marked && report.isError;
+  const reportLabel = reportFailed
+    ? "Bildirim gönderilemedi. Yeniden dene"
+    : marked
+      ? report.isSuccess
+        ? "Soru işaretlendi"
+        : "Bildirim gönderiliyor"
+      : "Soruyu işaretle";
+  const shouldAutomaticallyAdvance =
+    answerOutcome === "Correct" && !marked && !entersRetry && !isLastQuestion;
+  const nextLabel = isLastQuestion
+    ? "Sonuçları gör"
+    : entersRetry
+      ? "Tekrara geç"
+      : "Devam et";
+
+  const markQuestion = () => {
+    if (marked) {
+      if (reportFailed && report.variables) report.mutate(report.variables);
+      return;
+    }
+    report.mutate({
+      position: question.position,
+      wordId: question.wordId,
+      capturedAtUtc: new Date().toISOString(),
+      draft:
+        isWrittenQuestion && (!hasAnswered || answerOutcome === "Review")
+          ? study.writtenAnswer
+          : null,
+      writtenAnswer:
+        isWrittenQuestion && hasAnswered && answerOutcome !== "Review"
+          ? study.writtenAnswer
+          : null,
+      selectedIndex: study.answer?.selectedIndex ?? null,
+      outcome: answerOutcome,
+    });
+  };
 
   useEffect(() => {
     focusDismissedRef.current = false;
@@ -368,7 +422,7 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
       question.kind !== "MultipleChoice" ||
       isBrowsingResults ||
       !hasAnswered ||
-      answerOutcome === "Correct" ||
+      shouldAutomaticallyAdvance ||
       study.answerError
     ) {
       return;
@@ -401,7 +455,13 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
     };
     window.addEventListener("keydown", handleContinueShortcut);
     return () => window.removeEventListener("keydown", handleContinueShortcut);
-  }, [answerOutcome, hasAnswered, isBrowsingResults, question.kind, study]);
+  }, [
+    shouldAutomaticallyAdvance,
+    hasAnswered,
+    isBrowsingResults,
+    question.kind,
+    study,
+  ]);
 
   const toggleResultsBrowser = (category: QuestionResultCategory) => {
     if (study.phase === "confirmingDeferral" || study.phase === "deferring")
@@ -431,35 +491,80 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
         isBrowsingResults ? undefined : (
           <AnswerAnnouncement
             isLastQuestion={isLastQuestion}
+            automatic={shouldAutomaticallyAdvance}
+            nextLabel={nextLabel}
             outcome={answerOutcome}
           />
         )
       }
       contentClassName={isBrowsingResults ? "p-0" : "px-6 pt-1.5 pb-2"}
       footer={
-        <QuestionSessionStats
-          correctCount={displaySession.progress.correctCount}
-          isResultSelectionDisabled={
-            isSubmitting ||
-            shouldAutomaticallyAdvance ||
-            study.phase === "confirmingDeferral" ||
-            study.phase === "deferring"
-          }
-          reviewCount={displaySession.progress.reviewCount}
-          reviewScoreLabel="Bilmiyorum cevapları"
-          selectedResultCategory={
-            isBrowsingResults ? selectedResultCategory : null
-          }
-          totalCount={displaySession.progress.totalCount}
-          wrongCount={displaySession.progress.wrongCount}
-          onResultSelect={toggleResultsBrowser}
-        />
+        inRetry ? (
+          <p
+            className="type-label w-full text-center text-muted-foreground"
+            role="status"
+          >
+            Tekrar ·{" "}
+            {displaySession.progress.totalCount -
+              displaySession.progress.answeredCount}{" "}
+            soru kaldı
+          </p>
+        ) : (
+          <QuestionSessionStats
+            correctCount={displaySession.progress.correctCount}
+            isResultSelectionDisabled={
+              isSubmitting ||
+              shouldAutomaticallyAdvance ||
+              study.phase === "confirmingDeferral" ||
+              study.phase === "deferring"
+            }
+            reviewCount={displaySession.progress.reviewCount}
+            reviewScoreLabel="Bilmiyorum cevapları"
+            selectedResultCategory={
+              isBrowsingResults ? selectedResultCategory : null
+            }
+            totalCount={firstRound ?? displaySession.progress.totalCount}
+            wrongCount={displaySession.progress.wrongCount}
+            onResultSelect={toggleResultsBrowser}
+          />
+        )
       }
       footerClassName="p-0"
       hideCursor={!isHoverEnabled && !isBrowsingResults}
       header={
         isBrowsingResults ? undefined : (
           <StudyCardHeader
+            reportButton={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label={reportLabel}
+                title={reportLabel}
+                aria-pressed={marked}
+                disabled={
+                  isSubmitting || isDeferringSkill || (marked && !reportFailed)
+                }
+                className={cn(
+                  "col-start-3 row-start-1 justify-self-end",
+                  reportFailed
+                    ? "text-error"
+                    : marked
+                      ? "text-warning"
+                      : "text-muted-foreground",
+                )}
+                onClick={markQuestion}
+              >
+                {reportFailed ? (
+                  <RefreshCw aria-hidden="true" />
+                ) : (
+                  <Flag
+                    aria-hidden="true"
+                    fill={marked ? "currentColor" : "none"}
+                  />
+                )}
+              </Button>
+            }
             isReinforcement={displaySession.mode === "Review"}
             question={question}
             titleRef={titleRef}
@@ -502,6 +607,8 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
                 answerLanguage="İngilizce"
                 answerOutcome={answerOutcome}
                 canAdvance={hasAnswered}
+                automatic={shouldAutomaticallyAdvance}
+                nextLabel={nextLabel}
                 correctAnswers={
                   study.answer?.correctAnswer
                     ? [study.answer.correctAnswer]
@@ -557,7 +664,7 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
                 >
                   {isSubmitting ? "Kaydediliyor..." : "Kaydetmeyi tekrar dene"}
                 </Button>
-              ) : answerOutcome === "Correct" && !isLastQuestion ? (
+              ) : shouldAutomaticallyAdvance ? (
                 <QuestionAutoAdvanceNotice />
               ) : hasAnswered ? (
                 <Button
@@ -566,7 +673,7 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
                   variant="outline"
                   onClick={study.advance}
                 >
-                  {isLastQuestion ? "Sonuçları gör" : "Devam et"}
+                  {nextLabel}
                 </Button>
               ) : (
                 <Button
@@ -588,10 +695,12 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
 }
 
 function StudyCardHeader({
+  reportButton,
   isReinforcement,
   question,
   titleRef,
 }: {
+  reportButton: ReactNode;
   isReinforcement: boolean;
   question: StudyQuestion;
   titleRef: RefObject<HTMLHeadingElement | null>;
@@ -622,9 +731,9 @@ function StudyCardHeader({
   }, [isReinforcementExplanationOpen]);
 
   return (
-    <div className="relative grid h-12 grid-cols-[1fr_auto_1fr] items-center">
-      <span aria-hidden="true" />
-      <div className="flex min-w-0 items-center gap-1.5">
+    <div className="relative grid h-12 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center">
+      {reportButton}
+      <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-center gap-1.5">
         {isReinforcement ? (
           <span className="flex shrink-0">
             <button
@@ -665,7 +774,6 @@ function StudyCardHeader({
           {question.prompt}
         </h1>
       </div>
-      <span aria-hidden="true" />
       {isReinforcement && isReinforcementExplanationOpen ? (
         <span
           ref={reinforcementExplanationRef}
@@ -752,7 +860,7 @@ function StudySkillDeferralConfirmation({
 function StudyCompletionCard({ session }: { session: StudySession }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const groups = toStudyResultGroups(session.summary);
+  const groups = toStudyResultGroups(session);
   const [selectedResultCategory, setSelectedResultCategory] =
     useState<QuestionResultCategory>(() =>
       groups.wrong.length > 0
@@ -928,23 +1036,25 @@ function StudyLoadingCard() {
 
 type StudyResultGroups = Record<QuestionResultCategory, QuestionResultRecord[]>;
 
-function toStudyResultGroups(summary: StudySummary): StudyResultGroups {
+function toStudyResultGroups(session: StudySession): StudyResultGroups {
   const groups: StudyResultGroups = { correct: [], review: [], wrong: [] };
-  summary.results.forEach((result, index) => {
-    const category =
-      result.outcome === "Review"
-        ? "review"
-        : result.outcome === "Wrong"
-          ? "wrong"
-          : "correct";
-    groups[category].push({
-      key: `${result.wordId}-${result.dimension}-${index}`,
-      correctAnswer: result.correctAnswer,
-      formatLabel: getStudyDimensionLabel(result.dimension),
-      prompt: result.prompt,
-      selectedAnswer: result.selectedAnswer,
+  session.summary.results
+    .slice(0, session.firstRoundQuestionCount)
+    .forEach((result, index) => {
+      const category =
+        result.outcome === "Review"
+          ? "review"
+          : result.outcome === "Wrong"
+            ? "wrong"
+            : "correct";
+      groups[category].push({
+        key: `${result.wordId}-${result.dimension}-${index}`,
+        correctAnswer: result.correctAnswer,
+        formatLabel: getStudyDimensionLabel(result.dimension),
+        prompt: result.prompt,
+        selectedAnswer: result.selectedAnswer,
+      });
     });
-  });
   return groups;
 }
 

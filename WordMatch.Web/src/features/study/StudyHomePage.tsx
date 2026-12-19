@@ -36,6 +36,7 @@ import { ApiError } from "@/lib/api/client";
 import {
   continueStudySession,
   fetchStudyOverview,
+  fetchStudySession,
   startStudySession,
   studyOverviewQueryKey,
   takeOverStudySession,
@@ -69,6 +70,11 @@ export default function StudyHomePage() {
     mutationFn: continueStudySession,
     onSuccess: openSession,
   });
+  const resumeSession = useMutation({
+    mutationFn: (sessionId: string) => fetchStudySession(sessionId),
+    onSuccess: openSession,
+    onError: () => void overview.refetch(),
+  });
   const startSession = useMutation({
     mutationFn: startStudySession,
     onSuccess: openSession,
@@ -89,7 +95,15 @@ export default function StudyHomePage() {
     selectedTopicId === null
       ? null
       : (topics.find((topic) => topic.id === selectedTopicId) ?? null);
-  const actionTopic = selectedTopic ?? nextAction?.topic ?? curriculumTopic;
+  const resume = nextAction?.kind === "Resume" ? nextAction : null;
+  const homeTopic = nextAction?.pendingResults
+    ? nextAction.pendingResults.topic
+    : nextAction?.kind === "Resume"
+      ? nextAction.topic
+      : (nextAction?.topic ?? curriculumTopic);
+  const actionTopic = selectedTopic ?? homeTopic;
+  const isResuming =
+    resume !== null && (!selectedTopic || selectedTopic.id === homeTopic?.id);
   const actionTopicIndex = actionTopic
     ? topics.findIndex((topic) => topic.id === actionTopic.id)
     : -1;
@@ -100,11 +114,15 @@ export default function StudyHomePage() {
       ? topics[actionTopicIndex + 1]
       : null;
   const isPending =
+    resumeSession.isPending ||
     continueSession.isPending ||
     startSession.isPending ||
     takeOverSession.isPending;
   const startError =
-    continueSession.error ?? startSession.error ?? takeOverSession.error;
+    resumeSession.error ??
+    continueSession.error ??
+    startSession.error ??
+    takeOverSession.error;
   const isUnavailable =
     nextAction?.kind === "Unavailable" ||
     isSessionOpenOnAnotherDevice(startError);
@@ -115,20 +133,21 @@ export default function StudyHomePage() {
   };
 
   const beginSelectedTopic = () => {
+    if (isResuming && resume?.sessionId) {
+      resumeSession.mutate(resume.sessionId);
+      return;
+    }
     if (selectedTopic === null) {
       continueSession.mutate();
       return;
     }
 
-    if (
-      nextAction?.kind === "Resume" &&
-      nextAction.topic?.id !== selectedTopic.id
-    ) {
+    if (resume && !resume.pendingResults && !isResuming) {
       setReplacementTopicId(selectedTopic.id);
       return;
     }
 
-    if (nextAction?.kind === "Resume") {
+    if (isResuming) {
       continueSession.mutate();
       return;
     }
@@ -212,7 +231,13 @@ export default function StudyHomePage() {
                 onClick={beginSelectedTopic}
               >
                 <Play data-icon="inline-start" />
-                {isPending ? "Oturum açılıyor..." : "Başla"}
+                {isPending
+                  ? "Oturum açılıyor..."
+                  : isResuming
+                    ? resume?.pendingResults
+                      ? "Sonuçları gör"
+                      : "Devam et"
+                    : "Başla"}
               </Button>
             ) : null}
           </div>

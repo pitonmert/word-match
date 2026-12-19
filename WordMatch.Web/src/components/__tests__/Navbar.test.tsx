@@ -7,7 +7,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Navbar } from "@/components/Navbar";
 import { useAuth } from "@/features/auth/AuthProvider";
-import { abandonStudySession } from "@/features/study/api/study";
+import {
+  abandonStudySession,
+  fetchStudySession,
+  type StudySession,
+} from "@/features/study/api/study";
 import { reloadAt } from "@/lib/pageNavigation";
 
 vi.mock("@/components/mode-toggle", () => ({
@@ -24,6 +28,7 @@ vi.mock("@/features/auth/AuthProvider", () => ({
 
 vi.mock("@/features/study/api/study", () => ({
   abandonStudySession: vi.fn(),
+  fetchStudySession: vi.fn(),
 }));
 
 vi.mock("@/lib/pageNavigation", () => ({
@@ -62,7 +67,7 @@ describe("Navbar", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("abandons an active Study session before returning home", async () => {
+  it("preserves an active Study session before returning home", async () => {
     mockedUseAuth.mockReturnValue({
       isLoading: false,
       user: null,
@@ -70,7 +75,9 @@ describe("Navbar", () => {
       register: vi.fn(),
       logout: vi.fn(),
     });
-    vi.mocked(abandonStudySession).mockResolvedValue(undefined);
+    vi.mocked(fetchStudySession).mockResolvedValue({
+      status: "Active",
+    } as StudySession);
     const user = userEvent.setup();
 
     render(
@@ -81,10 +88,8 @@ describe("Navbar", () => {
 
     await user.click(screen.getByRole("link", { name: "Word Match" }));
 
-    await waitFor(() =>
-      expect(abandonStudySession).toHaveBeenCalledWith("session-123"),
-    );
     await waitFor(() => expect(reloadAt).toHaveBeenCalledWith("/"));
+    expect(abandonStudySession).not.toHaveBeenCalled();
   });
 
   it("still returns home when ending the session fails", async () => {
@@ -95,6 +100,9 @@ describe("Navbar", () => {
       register: vi.fn(),
       logout: vi.fn(),
     });
+    vi.mocked(fetchStudySession).mockResolvedValue({
+      status: "Completed",
+    } as StudySession);
     vi.mocked(abandonStudySession).mockRejectedValue(new Error("network"));
     const user = userEvent.setup();
 
@@ -107,6 +115,7 @@ describe("Navbar", () => {
     await user.click(screen.getByRole("link", { name: "Word Match" }));
 
     await waitFor(() => expect(reloadAt).toHaveBeenCalledWith("/"));
+    expect(abandonStudySession).toHaveBeenCalledWith("session-123");
   });
 
   it("shows account details and allows the user to log out", async () => {

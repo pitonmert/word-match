@@ -22,9 +22,11 @@ import {
   continueAfterStudySession,
   deferStudySkill,
   fetchStudySession,
+  reportStudyQuestion,
   type StudyAnswer,
   type StudySession,
 } from "@/features/study/api/study";
+import { ApiError } from "@/lib/api/client";
 import { reloadAt } from "@/lib/pageNavigation";
 import {
   playCorrectSound,
@@ -43,6 +45,7 @@ vi.mock("@/features/study/api/study", async (importOriginal) => {
     continueAfterStudySession: vi.fn(),
     deferStudySkill: vi.fn(),
     fetchStudySession: vi.fn(),
+    reportStudyQuestion: vi.fn(),
   };
 });
 
@@ -147,6 +150,102 @@ afterEach(() => {
 });
 
 describe("StudySessionPage", () => {
+  it("keeps the first round summary separate from retries", async () => {
+    const user = userEvent.setup();
+    const retry = {
+      ...makeNextQuestionSession("Wrong"),
+      firstRoundQuestionCount: 1,
+    };
+    const done = {
+      ...completedSession,
+      firstRoundQuestionCount: 1,
+      summary: {
+        ...completedSession.summary,
+        results: [
+          ...completedSession.summary.results,
+          {
+            ...completedSession.summary.results[0]!,
+            outcome: "Correct" as const,
+          },
+        ],
+      },
+    };
+    vi.mocked(answerStudyQuestion)
+      .mockResolvedValueOnce(
+        makeAnswer("Wrong", retry, { correctIndex: 1, selectedIndex: 0 }),
+      )
+      .mockResolvedValueOnce(
+        makeAnswer("Correct", done, { correctIndex: 1, selectedIndex: 1 }),
+      );
+    renderSession({ ...activeSession, firstRoundQuestionCount: 1 });
+    await user.click(screen.getByRole("button", { name: "köpek" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Tekrara geç" }),
+    );
+    expect(screen.getByText("Tekrar · 1 soru kaldı")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "köpek" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Sonuçları gör" }),
+    );
+    expect(screen.getByRole("tab", { name: "Doğru 0" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Yanlış 1" })).toBeInTheDocument();
+  });
+
+  it("flags the original draft once and disables deferral for retry sessions", async () => {
+    const user = userEvent.setup();
+    vi.mocked(reportStudyQuestion).mockResolvedValue(undefined);
+    renderSession({ ...makeWrittenSession(), firstRoundQuestionCount: 1 });
+    expect(
+      screen.queryByRole("button", { name: "Şimdi yazamam" }),
+    ).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox"), "  ca ");
+    moveMouse();
+    await user.click(screen.getByRole("button", { name: "Soruyu işaretle" }));
+    expect(
+      await screen.findByRole("button", { name: "Soru işaretlendi" }),
+    ).toBeDisabled();
+    expect(reportStudyQuestion).toHaveBeenCalledExactlyOnceWith(
+      sessionId,
+      expect.objectContaining({
+        position: 0,
+        wordId: 1,
+        draft: "  ca ",
+        writtenAnswer: null,
+        outcome: null,
+      }),
+    );
+  });
+
+  it("retries a failed flag with the same selected option and feedback", async () => {
+    const user = userEvent.setup();
+    vi.mocked(answerStudyQuestion).mockResolvedValue(
+      makeAnswer("Wrong", completedSession, {
+        correctIndex: 1,
+        selectedIndex: 0,
+      }),
+    );
+    vi.mocked(reportStudyQuestion)
+      .mockRejectedValueOnce(new ApiError("failure", 400))
+      .mockResolvedValueOnce(undefined);
+    renderSession(activeSession);
+    await user.click(screen.getByRole("button", { name: "köpek" }));
+    await screen.findByRole("button", { name: "Sonuçları gör" });
+    await user.click(screen.getByRole("button", { name: "Soruyu işaretle" }));
+    await user.click(
+      await screen.findByRole("button", { name: /Bildirim gönderilemedi/ }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "Soru işaretlendi" }),
+    ).toBeDisabled();
+    const calls = vi.mocked(reportStudyQuestion).mock.calls;
+    expect(calls[0]).toEqual(calls[1]);
+    expect(calls[0]?.[1]).toMatchObject({
+      selectedIndex: 0,
+      outcome: "Wrong",
+      position: 0,
+    });
+  });
+
   it("uses server-authoritative feedback and renders the completion summary", async () => {
     vi.mocked(answerStudyQuestion).mockResolvedValue(
       makeAnswer("Wrong", completedSession, {
@@ -424,6 +523,31 @@ describe("StudySessionPage", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("keeps a flagged correct answer on screen for manual advance", async () => {
+    vi.mocked(reportStudyQuestion).mockResolvedValue(undefined);
+    vi.mocked(answerStudyQuestion).mockResolvedValue(
+      makeAnswer("Correct", makeNextQuestionSession("Correct"), {
+        correctIndex: 1,
+        selectedIndex: 1,
+      }),
+    );
+    const user = userEvent.setup();
+    renderSession({
+      ...activeSession,
+      progress: { ...activeSession.progress, totalCount: 2 },
+      firstRoundQuestionCount: 2,
+    });
+    await user.click(screen.getByRole("button", { name: "Soruyu işaretle" }));
+    await user.click(screen.getByRole("button", { name: "kedi" }));
+    await user.click(await screen.findByRole("button", { name: "Devam et" }));
+    expect(
+      await screen.findByRole("heading", { name: "dog" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Soruyu işaretle" }),
+    ).toBeEnabled();
+  });
+
   it("advances a correct answer automatically after about 800 ms", async () => {
     const nextSession = makeNextQuestionSession("Correct");
     vi.mocked(answerStudyQuestion).mockResolvedValue(
@@ -676,6 +800,10 @@ describe("StudySessionPage", () => {
     const user = userEvent.setup();
     renderSession(makeWrittenSession(), true);
 
+    await user.tab({ shift: true });
+    expect(
+      screen.getByRole("button", { name: "Soruyu işaretle" }),
+    ).toHaveFocus();
     await user.tab({ shift: true });
     expect(
       screen.getByRole("button", { name: "Hesap menüsünü aç" }),

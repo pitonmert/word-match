@@ -14,6 +14,8 @@ type WrittenAnswerFieldProps = {
   answerLanguage: string;
   answerOutcome: QuestionOutcome | null;
   canAdvance: boolean;
+  automatic?: boolean;
+  nextLabel?: string;
   correctAnswers: string[];
   hasAnswered: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
@@ -38,6 +40,8 @@ export function WrittenAnswerField({
   hasAnswered,
   inputRef,
   isLastQuestion,
+  automatic = answerOutcome === "Correct" && !isLastQuestion,
+  nextLabel = isLastQuestion ? "Sonuçları gör" : "Devam et",
   isLoading,
   isSubmittingAnswer,
   value,
@@ -112,11 +116,7 @@ export function WrittenAnswerField({
                   event.preventDefault();
                   if (isSubmittingAnswer) return;
                   if (hasAnswered) {
-                    if (
-                      (answerOutcome !== "Correct" || isLastQuestion) &&
-                      canAdvance
-                    )
-                      onContinue();
+                    if (!automatic && canAdvance) onContinue();
                   } else if (value.trim().length > 0) {
                     onCheck();
                   }
@@ -126,7 +126,7 @@ export function WrittenAnswerField({
           </div>
 
           <div className="h-12">
-            {answerOutcome === "Correct" && !isLastQuestion ? (
+            {automatic ? (
               <QuestionAutoAdvanceNotice />
             ) : answerError ? (
               <Button
@@ -148,11 +148,7 @@ export function WrittenAnswerField({
                 variant="outline"
                 onClick={onContinue}
               >
-                {isSubmittingAnswer
-                  ? "Kaydediliyor..."
-                  : isLastQuestion
-                    ? "Sonuçları gör"
-                    : "Devam et"}
+                {isSubmittingAnswer ? "Kaydediliyor..." : nextLabel}
               </Button>
             ) : (
               <div className="flex size-full gap-2">

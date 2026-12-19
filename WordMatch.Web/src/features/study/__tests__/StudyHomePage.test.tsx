@@ -16,6 +16,7 @@ import StudyHomePage from "@/features/study/StudyHomePage";
 import {
   continueStudySession,
   fetchStudyOverview,
+  fetchStudySession,
   startStudySession,
   takeOverStudySession,
   type StudyOverview,
@@ -31,6 +32,7 @@ vi.mock("@/features/study/api/study", async (importOriginal) => {
     ...original,
     continueStudySession: vi.fn(),
     fetchStudyOverview: vi.fn(),
+    fetchStudySession: vi.fn(),
     startStudySession: vi.fn(),
     takeOverStudySession: vi.fn(),
   };
@@ -420,7 +422,7 @@ describe("StudyHomePage", () => {
     ).not.toBeInTheDocument();
   });
 
-  it("keeps the primary action labelled as start when work can resume", async () => {
+  it("resumes the exact active session without creating another", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue({
       ...overview,
       nextAction: {
@@ -429,9 +431,39 @@ describe("StudyHomePage", () => {
         topic: currentTopic,
       },
     });
+    vi.mocked(fetchStudySession).mockResolvedValue(session);
+    const user = userEvent.setup();
     renderHome();
+    await user.click(await screen.findByRole("button", { name: "Devam et" }));
+    expect(fetchStudySession).toHaveBeenCalledWith(session.sessionId);
+    expect(continueStudySession).not.toHaveBeenCalled();
+  });
 
-    expect(await screen.findByRole("button", { name: "Başla" })).toBeEnabled();
+  it("opens pending review results instead of starting the next topic", async () => {
+    vi.mocked(fetchStudyOverview).mockResolvedValue({
+      ...overview,
+      nextAction: {
+        kind: "Resume",
+        sessionId: session.sessionId,
+        topic: currentTopic,
+        pendingResults: { topic: null },
+      },
+    });
+    vi.mocked(fetchStudySession).mockResolvedValue({
+      ...session,
+      mode: "Review",
+      topic: null,
+      status: "Completed",
+      question: null,
+    });
+    const user = userEvent.setup();
+    renderHome();
+    expect(
+      await screen.findByRole("heading", { name: "Pekiştirme" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Sonuçları gör" }));
+    expect(fetchStudySession).toHaveBeenCalledWith(session.sessionId);
+    expect(continueStudySession).not.toHaveBeenCalled();
   });
 
   it("uses the informational device card when another device wins the start race", async () => {

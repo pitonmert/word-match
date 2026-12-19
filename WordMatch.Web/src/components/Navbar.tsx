@@ -14,7 +14,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { useAuth } from "@/features/auth/AuthProvider";
 import { FeedbackSoundControl } from "@/features/question-session/components/FeedbackSoundControl";
-import { abandonStudySession } from "@/features/study/api/study";
+import {
+  abandonStudySession,
+  fetchStudySession,
+} from "@/features/study/api/study";
 import { reloadAt } from "@/lib/pageNavigation";
 
 export function Navbar() {
@@ -33,7 +36,7 @@ export function Navbar() {
       return;
     }
 
-    void abandonThenReload(sessionId);
+    void returnFromStudy(sessionId);
   };
 
   return (
@@ -99,9 +102,10 @@ export function Navbar() {
   );
 }
 
-async function abandonThenReload(sessionId: string) {
+async function returnFromStudy(sessionId: string) {
   try {
-    await abandonStudySession(sessionId);
+    const session = await fetchStudySession(sessionId);
+    if (session.status === "Completed") await abandonStudySession(sessionId);
   } catch {
     // Returning home must remain available when the cleanup request fails.
   }

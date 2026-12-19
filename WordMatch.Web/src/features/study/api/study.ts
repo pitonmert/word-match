@@ -28,6 +28,7 @@ export type StudyTopic = z.infer<typeof studyTopicSchema>;
 
 const studyNextActionSchema = z.object({
   kind: z.enum(["Resume", "StartTopic", "Unavailable"]),
+  pendingResults: z.object({ topic: studyTopicSchema.nullable() }).nullish(),
   sessionId: z.string().nullable(),
   topic: studyTopicSchema.nullable(),
 });
@@ -130,16 +131,24 @@ export function startStudySession({
   curriculumTopicId?: number | null;
   replaceActiveSession?: boolean;
 }) {
-  return apiRequest("/api/study-sessions", studySessionSchema, {
-    method: "POST",
-    body: { mode, curriculumTopicId, replaceActiveSession },
-  });
+  return apiRequest(
+    "/api/study-sessions?endOfSessionRetry=1",
+    studySessionSchema,
+    {
+      method: "POST",
+      body: { mode, curriculumTopicId, replaceActiveSession },
+    },
+  );
 }
 
 export function continueStudySession() {
-  return apiRequest("/api/study-sessions/continue", studySessionSchema, {
-    method: "POST",
-  });
+  return apiRequest(
+    "/api/study-sessions/continue?endOfSessionRetry=1",
+    studySessionSchema,
+    {
+      method: "POST",
+    },
+  );
 }
 
 /** Transfers the currently open Study work to this browser. */
@@ -151,7 +160,7 @@ export function takeOverStudySession() {
 
 export function continueAfterStudySession(sessionId: string) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/continue`,
+    `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1`,
     studySessionSchema,
     { method: "POST" },
   );
@@ -195,7 +204,24 @@ export function deferStudySkill(
   );
 }
 
-/** Ends an in-progress session when the learner returns to the dashboard. */
+export type QuestionReport = {
+  position: number;
+  wordId: number;
+  capturedAtUtc: string;
+  draft: string | null;
+  writtenAnswer: string | null;
+  selectedIndex: number | null;
+  outcome: StudyAnswer["outcome"] | null;
+};
+
+export function reportStudyQuestion(sessionId: string, body: QuestionReport) {
+  return apiRequest(`/api/study-sessions/${sessionId}/reports`, z.void(), {
+    method: "POST",
+    body,
+  });
+}
+
+/** Release the continuation reservation after viewing results. */
 export function abandonStudySession(sessionId: string) {
   return apiRequest(`/api/study-sessions/${sessionId}`, z.void(), {
     method: "DELETE",

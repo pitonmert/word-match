@@ -3,9 +3,13 @@ import type { QuestionOutcome } from "@/features/question-session/types";
 export function AnswerAnnouncement({
   isLastQuestion,
   outcome,
+  automatic = outcome === "Correct" && !isLastQuestion,
+  nextLabel = isLastQuestion ? "Sonuçları gör" : "Devam et",
 }: {
   isLastQuestion: boolean;
   outcome: QuestionOutcome | null;
+  automatic?: boolean;
+  nextLabel?: string;
 }) {
   if (!outcome) return null;
 
@@ -15,14 +19,9 @@ export function AnswerAnnouncement({
       : outcome === "Wrong"
         ? "Yanlış cevap. Doğru cevap gösteriliyor."
         : "Cevap gösterildi.";
-  const nextStep =
-    outcome === "Correct"
-      ? isLastQuestion
-        ? "Devam etmek için Sonuçları gör düğmesini kullanın."
-        : "Sonraki soru otomatik olarak yüklenecek."
-      : isLastQuestion
-        ? "Devam etmek için Sonuçları gör düğmesini kullanın."
-        : "İlerlemek için Devam et düğmesini kullanın.";
+  const nextStep = automatic
+    ? "Sonraki soru otomatik olarak yüklenecek."
+    : "İlerlemek için " + nextLabel + " düğmesini kullanın.";
 
   return (
     <p aria-atomic="true" aria-live="polite" className="sr-only">
