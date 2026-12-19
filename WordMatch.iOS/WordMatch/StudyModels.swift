@@ -6,6 +6,12 @@ struct StudyOverview: Decodable, Sendable {
     let reviewQuestionCount: Int
     let nextAction: StudyNextAction?
     let levels: [StudyLevel]
+
+    var homeTopic: StudyTopic? {
+        if let pending = nextAction?.pendingResults { return pending.topic }
+        if let nextAction { return nextAction.topic }
+        return reviewQuestionCount > 0 ? nil : curriculumTopic
+    }
 }
 
 struct StudyLevel: Decodable, Sendable {
@@ -30,6 +36,9 @@ struct StudyNextAction: Decodable, Sendable {
 }
 
 struct StudyTopic: Codable, Sendable {
+    // Older on-device checkpoints predate these overview fields.
+    let id: Int?
+    let isCompleted: Bool?
     let level: String
     let topic: String
     let introducedWordCount: Int
@@ -37,7 +46,11 @@ struct StudyTopic: Codable, Sendable {
     let wordCount: Int
 
     var title: String {
-        Self.titles[topic]
+        Self.title(for: topic)
+    }
+
+    static func title(for topic: String) -> String {
+        titles[topic]
             ?? topic.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
     }
 

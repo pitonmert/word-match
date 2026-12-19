@@ -14,8 +14,13 @@ struct StudyHomeView: View {
     @State private var actionError: String?
     @State private var refreshError: String?
     @State private var isConfirmingTakeover = false
+    @State private var selectedID: Int?
+    @State private var replacementID: Int?
+    @State private var showsTopics = false
+    @State private var showsCatalog = false
     @State private var openedSession: StudySession?
     @State private var isRefreshing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
     init(
@@ -38,7 +43,7 @@ struct StudyHomeView: View {
                 let contentHeight = max(0, viewport.size.height - 2 * padding)
                 Group {
                     if case .ready(let overview) = state {
-                        overviewContent(overview, viewportHeight: contentHeight)
+                        overviewContent(overview, viewportHeight: contentHeight, width: min(440, max(1, viewport.size.width - 40)))
                     } else {
                         VStack(spacing: 20) { overviewStatus }
                             .frame(minHeight: contentHeight)
@@ -69,6 +74,17 @@ struct StudyHomeView: View {
         } message: {
             Text("İlerlemen korunur.")
         }
+        .sheet(isPresented: $showsCatalog) {
+            WordCatalogView(client: client, onSessionExpired: expireSession)
+        }
+        .alert("Konu değiştirilsin mi?", isPresented: Binding(
+            get: { replacementID != nil }, set: { if !$0 { replacementID = nil } }
+        ), presenting: replacementID) { id in
+            Button("Vazgeç", role: .cancel) {}
+            Button("Konuyu değiştir", role: .destructive) { startTopic(id, replacing: true) }
+        } message: { _ in
+            Text("Açık oturum sona erecek. Kaydedilen cevapların korunacak.")
+        }
         .fullScreenCover(item: $openedSession, onDismiss: { Task { await refresh() } }) { session in
             StudySessionView(
                 session: session,
@@ -92,6 +108,12 @@ struct StudyHomeView: View {
                 .font(.title2.weight(.heavy))
                 .accessibilityAddTraits(.isHeader)
             Spacer(minLength: 0)
+            Button("Kelimeler", systemImage: "book") { showsCatalog = true }
+                .labelStyle(.iconOnly)
+                .font(.title3)
+                .foregroundStyle(MatchTheme.ink)
+                .frame(width: 44, height: 44)
+                .disabled(isSigningOut)
             Menu {
                 Text(username)
                 Button("Çıkış yap", systemImage: "rectangle.portrait.and.arrow.right") {
@@ -141,30 +163,86 @@ struct StudyHomeView: View {
         }
     }
 
-    private func overviewContent(_ overview: StudyOverview, viewportHeight: CGFloat) -> some View {
+    private static func cards(_ topics: [StudyTopic], including home: StudyTopic?) -> [StudyTopic] {
+        // A suspended topic may still have an active session or pending results.
+        guard let home, !topics.contains(where: { $0.id == home.id }) else { return topics }
+        return [home] + topics
+    }
+
+    private func overviewContent(_ overview: StudyOverview, viewportHeight: CGFloat, width: CGFloat) -> some View {
         let action = overview.nextAction
         let hasReview = overview.reviewQuestionCount > 0
         let canStudy = action != nil || hasReview
         let pendingResults = action?.pendingResults
-        let topic = pendingResults == nil
-            ? action?.topic ?? (canStudy ? nil : overview.curriculumTopic)
-            : pendingResults?.topic
-        let hasTopics = overview.levels.contains { !$0.topics.isEmpty }
+        let homeTopic = overview.homeTopic
+        let topics = overview.levels.flatMap(\.topics)
+        let cards = Self.cards(topics, including: homeTopic)
+        let topicsByID = Dictionary(uniqueKeysWithValues: cards.compactMap { topic in
+            topic.id.map { ($0, topic) }
+        })
+        let topic = selectedID.flatMap { topicsByID[$0] } ?? homeTopic
+        let showSpecialCard = homeTopic == nil
+        let pageIDs = (showSpecialCard ? [0] : []) + cards.compactMap(\.id)
+        let selectedIndex = pageIDs.firstIndex(of: selectedID ?? homeTopic?.id ?? 0) ?? 0
 
         return CenteredContent(viewportHeight: viewportHeight, spacing: 20) {
             VStack(spacing: 20) {
-                if canStudy || topic != nil {
-                    topicCard(action: action, topic: topic, reviewCount: overview.reviewQuestionCount)
-                } else if !hasTopics {
-                    Text("Çalışılacak konu bulunamadı.").font(.title2.bold())
-                } else if overview.curriculumCompleted {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.system(size: 56))
-                        .foregroundStyle(MatchTheme.accent)
-                        .accessibilityHidden(true)
-                    Text("Tüm konuları tamamladın.").font(.title2.bold())
-                } else {
-                    Text("Şu anda başlanabilecek yeni bir çalışma yok.").foregroundStyle(MatchTheme.muted)
+                if pageIDs.count > 1 && !topics.isEmpty {
+                    Button("Tüm konular", systemImage: "list.bullet") { showsTopics = true }
+                        .secondaryAction()
+                        .disabled(isBusy)
+                        .sheet(isPresented: $showsTopics) { topicList(overview.levels) }
+                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 16) {
+                        if showSpecialCard {
+                            if canStudy {
+                                topicCard(action: action, topic: nil, reviewCount: overview.reviewQuestionCount)
+                                    .frame(width: width).accessibilityHidden(selectedID != 0).id(0)
+                            } else {
+                                Text(topics.isEmpty ? "Çalışılacak konu bulunamadı." :
+                                     overview.curriculumCompleted ? "Tüm konuları tamamladın." :
+                                     "Şu anda başlanabilecek yeni bir çalışma yok.")
+                                    .font(.title2.bold())
+                                    .frame(width: width).accessibilityHidden(selectedID != 0).id(0)
+                            }
+                        }
+                        ForEach(cards.compactMap(\.id), id: \.self) { id in
+                            if let item = topicsByID[id] {
+                                topicCard(action: action, topic: item, reviewCount: overview.reviewQuestionCount,
+                                          isPreview: id != homeTopic?.id)
+                                    .frame(width: width)
+                                    .accessibilityHidden(selectedID != id)
+                                    .id(id)
+                            }
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .frame(width: width)
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+                .scrollPosition(id: $selectedID, anchor: .center)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(isBusy)
+                .accessibilityIdentifier("study.topics")
+                if pageIDs.count > 1 {
+                    HStack(spacing: 12) {
+                        Button("Önceki konu", systemImage: "chevron.left") {
+                            if selectedIndex > 0 { select(pageIDs[selectedIndex - 1]) }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(selectedIndex == 0)
+                        Text("\(selectedIndex + 1) / \(pageIDs.count)").monospacedDigit()
+                        Button("Sonraki konu", systemImage: "chevron.right") {
+                            if selectedIndex + 1 < pageIDs.count { select(pageIDs[selectedIndex + 1]) }
+                        }
+                        .frame(minWidth: 44, minHeight: 44)
+                        .disabled(selectedIndex + 1 == pageIDs.count)
+                    }
+                    .labelStyle(.iconOnly)
+                    .font(.subheadline)
+                    .foregroundStyle(MatchTheme.muted)
+                    .disabled(isBusy)
                 }
             }
             VStack(spacing: 20) {
@@ -201,10 +279,64 @@ struct StudyHomeView: View {
         }
     }
 
-    private func topicCard(action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int) -> some View {
+    private func select(_ id: Int) {
+        withAnimation(reduceMotion ? nil : .snappy) { selectedID = id }
+    }
+
+    private func topicList(_ levels: [StudyLevel]) -> some View {
+        NavigationStack {
+            List {
+                ForEach(levels.indices, id: \.self) { index in
+                    let topics = levels[index].topics
+                    if let first = topics.first {
+                        Section(first.level) {
+                            ForEach(topics, id: \.id) { topic in
+                                Button {
+                                    if let id = topic.id { select(id) }
+                                    showsTopics = false
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading) {
+                                            Text(topic.title).foregroundStyle(MatchTheme.ink)
+                                            Text("\(topic.introducedWordCount) / \(topic.wordCount) kelime")
+                                                .font(.caption).foregroundStyle(MatchTheme.muted)
+                                        }
+                                        Spacer()
+                                        if topic.isCompleted == true {
+                                            Image(systemName: "checkmark.circle.fill")
+                                                .accessibilityLabel("Tamamlandı")
+                                        }
+                                        if topic.id == selectedID {
+                                            Image(systemName: "checkmark").accessibilityLabel("Seçili")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Tüm konular")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Kapat") { showsTopics = false } }
+        }
+        .tint(MatchTheme.accent)
+    }
+
+    private func startTopic(_ id: Int, replacing: Bool) {
+        guard !answerQueue.hasPendingAnswers else {
+            answerQueue.retry()
+            actionError = "Cevapların eşitlenince konuyu değiştirebilirsin."
+            return
+        }
+        openSession(replacing: replacing) { try await client.startTopic(id: id, replacing: replacing) }
+    }
+
+    private func topicCard(action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int,
+                           isPreview: Bool = false) -> some View {
         VStack(spacing: 28) {
             HStack {
-                Text(cardHeading(for: action))
+                Text(isPreview ? "Konu" : cardHeading(for: action))
                     .font(.subheadline.weight(.semibold))
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 8)
@@ -237,7 +369,23 @@ struct StudyHomeView: View {
             .frame(maxWidth: .infinity)
 
             Group {
-                if let action {
+                if isPreview, let topic, let id = topic.id {
+                    if topic.isCompleted == true {
+                        Label("Tamamlandı", systemImage: "checkmark.circle")
+                    } else if action?.kind == .unavailable {
+                        Button("Bu cihazdan devam et") { isConfirmingTakeover = true }
+                    } else if answerQueue.hasPendingAnswers {
+                        Button("Cevapları eşitle") { answerQueue.retry() }
+                    } else {
+                        Button("Başla") {
+                            if action?.kind == .resume && action?.pendingResults == nil {
+                                replacementID = id
+                            } else {
+                                startTopic(id, replacing: false)
+                            }
+                        }
+                    }
+                } else if let action {
                     primaryAction(action)
                 } else if reviewCount > 0 {
                     Button("Tekrarı başlat") { openSession { try await client.startReview() } }
@@ -304,6 +452,7 @@ struct StudyHomeView: View {
             }
             try Task.checkCancellation()
             refreshError = nil
+            selectedID = overview.homeTopic?.id ?? 0
             state = .ready(overview)
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }
@@ -334,7 +483,11 @@ struct StudyHomeView: View {
             } catch {
                 let unavailable = (error as? APIError)?.isOwnedByAnotherDevice == true
                 actionError = unavailable ? nil : message(for: error)
-                await loadOverview(openResumableSession: !unavailable)
+                if case APIError.studyRejected = error {
+                    await loadOverview()
+                } else {
+                    await loadOverview(openResumableSession: !unavailable)
+                }
             }
         }
     }

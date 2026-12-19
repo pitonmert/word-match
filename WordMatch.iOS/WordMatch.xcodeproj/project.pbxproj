@@ -15,6 +15,7 @@
 		A1B2C3D40000000000000019 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000018 /* AuthView.swift */; };
 		A1B2C3D4000000000000001C /* StudyModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000001B /* StudyModels.swift */; };
 		A1B2C3D4000000000000001E /* StudyHomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000001D /* StudyHomeView.swift */; };
+		A1B2C3D40000000000000041 /* WordCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000040 /* WordCatalogView.swift */; };
 		A1B2C3D40000000000000020 /* StudySessionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000001F /* StudySessionView.swift */; };
 		A1B2C3D40000000000000036 /* CloudflareAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000035 /* CloudflareAccess.swift */; };
 		A1B2C3D40000000000000038 /* CloudflareSignInButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */; };
@@ -49,6 +50,7 @@
 		A1B2C3D4000000000000001A /* Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Config/Debug.xcconfig; sourceTree = "<group>"; };
 		A1B2C3D4000000000000001B /* StudyModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyModels.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000001D /* StudyHomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudyHomeView.swift; sourceTree = "<group>"; };
+		A1B2C3D40000000000000040 /* WordCatalogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordCatalogView.swift; sourceTree = "<group>"; };
 		A1B2C3D4000000000000001F /* StudySessionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StudySessionView.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000035 /* CloudflareAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudflareAccess.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudflareSignInButton.swift; sourceTree = "<group>"; };
@@ -92,6 +94,7 @@
 				A1B2C3D4000000000000002F /* WordMatchStyle.swift */,
 				A1B2C3D40000000000000018 /* AuthView.swift */,
 				A1B2C3D4000000000000001D /* StudyHomeView.swift */,
+				A1B2C3D40000000000000040 /* WordCatalogView.swift */,
 				A1B2C3D4000000000000001F /* StudySessionView.swift */,
 				A1B2C3D40000000000000035 /* CloudflareAccess.swift */,
 				A1B2C3D40000000000000037 /* CloudflareSignInButton.swift */,
@@ -220,6 +223,7 @@
 				A1B2C3D40000000000000019 /* AuthView.swift in Sources */,
 				A1B2C3D4000000000000001C /* StudyModels.swift in Sources */,
 				A1B2C3D4000000000000001E /* StudyHomeView.swift in Sources */,
+				A1B2C3D40000000000000041 /* WordCatalogView.swift in Sources */,
 				A1B2C3D40000000000000020 /* StudySessionView.swift in Sources */,
 				A1B2C3D40000000000000036 /* CloudflareAccess.swift in Sources */,
 				A1B2C3D40000000000000038 /* CloudflareSignInButton.swift in Sources */,

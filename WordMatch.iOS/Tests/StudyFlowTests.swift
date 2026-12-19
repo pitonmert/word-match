@@ -42,6 +42,65 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testTopicNavigationAndReplacement() async throws {
+        let app = try await signIn(scenario: "topics")
+        tap("Başla", in: app)
+        tap("Kapat", in: app)
+        XCTAssertTrue(app.buttons["Devam et"].waitForExistence(timeout: 8))
+        app.scrollViews["study.topics"].swipeLeft()
+        XCTAssertTrue(app.staticTexts["Renkler"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tap("Başla", in: app)
+        tap("Vazgeç", in: app)
+        tap("Tüm konular", in: app)
+        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Hayvanlar")).firstMatch.tap()
+        XCTAssertTrue(app.buttons["Devam et"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tap("Sonraki konu", in: app)
+        tap("Başla", in: app)
+        tap("Konuyu değiştir", in: app)
+        tap("Kapat", in: app)
+        XCTAssertTrue(app.buttons["Devam et"].wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(app.staticTexts["Renkler"].isHittable)
+    }
+
+    @MainActor
+    func testCatalogFilters() async throws {
+        let app = try await signIn(scenario: "topics")
+        tap("Kelimeler", in: app)
+        let cat = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "kedi")).firstMatch
+        let go = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "gitmek")).firstMatch
+        XCTAssertTrue(cat.waitForExistence(timeout: 5))
+        XCTAssertTrue(go.exists)
+        tap("catalog.topic", in: app)
+        tap("Hayvanlar", in: app)
+        XCTAssertTrue(go.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(cat.exists)
+        tap("catalog.level", in: app)
+        tap("A2", in: app)
+        XCTAssertTrue(go.waitForExistence(timeout: 5))
+        XCTAssertFalse(cat.exists)
+        tap("Kapat", in: app)
+        XCTAssertTrue(app.buttons["Başla"].waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testCatalogSearchAndDetails() async throws {
+        let app = try await signIn(scenario: "topics")
+        tap("Kelimeler", in: app)
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 8))
+        search.tap()
+        search.typeText("gitmek")
+        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "gitmek")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.tap()
+        let past = app.descendants(matching: .any).matching(NSPredicate(
+            format: "label CONTAINS %@ OR value == %@", "went", "went"
+        )).firstMatch
+        XCTAssertTrue(past.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["cat"].exists)
+    }
+
+    @MainActor
     func testTopicResultsAndContinuationToReview() async throws {
         let app = try await signIn(scenario: "study")
         tap("Başla", in: app)

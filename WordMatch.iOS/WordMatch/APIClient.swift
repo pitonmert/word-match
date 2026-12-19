@@ -47,6 +47,11 @@ final class APIClient {
         _ = try? await mutate(authURL("logout"), cacheAntiforgeryToken: false)
     }
 
+    func words() async throws -> [CatalogWord] {
+        let request = URLRequest(url: baseURL.appending(path: "api/words"))
+        return try decode([CatalogWord].self, from: await send(request))
+    }
+
     func studyOverview() async throws -> StudyOverview {
         let request = URLRequest(url: baseURL.appending(path: "api/study"))
         return try decode(StudyOverview.self, from: await send(request))
@@ -63,6 +68,12 @@ final class APIClient {
 
     func takeOverStudy() async throws -> StudySession {
         try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL.appending(path: "takeover"))))
+    }
+
+    func startTopic(id: Int, replacing: Bool) async throws -> StudySession {
+        let request = StartStudyRequest(mode: .topic, curriculumTopicId: id, replaceActiveSession: replacing)
+        let body = try JSONEncoder().encode(request)
+        return try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL), body: body))
     }
 
     func startReview() async throws -> StudySession {
@@ -272,6 +283,8 @@ final class APIClient {
 
     private struct StartStudyRequest: Encodable {
         let mode: StudySession.Mode
+        var curriculumTopicId: Int?
+        var replaceActiveSession = false
     }
 
     private struct AnswerRequest: Encodable {

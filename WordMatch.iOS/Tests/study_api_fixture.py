@@ -25,6 +25,7 @@ CAT_FEEDBACK = ", ".join(CAT_ANSWERS)
 class StudyFixture:
     def reset(self, scenario):
         self.scenario = scenario
+        self.topic = TOPIC
         self.signed_in = False
         self.token_number = 0
         self.token = None
@@ -74,17 +75,17 @@ class StudyFixture:
         if self.mode:
             action = {"kind": "Unavailable" if self.foreign else "Resume",
                       "sessionId": None if self.foreign else self.session_id,
-                      "topic": TOPIC if self.mode == "Topic" else None}
+                      "topic": self.topic if self.mode == "Topic" else None}
             if self.completed:
                 action["topic"] = NEXT_TOPIC
-                action["pendingResults"] = {"topic": TOPIC if self.mode == "Topic" else None}
+                action["pendingResults"] = {"topic": self.topic if self.mode == "Topic" else None}
         elif self.next_work == "Topic":
             action = {"kind": "StartTopic", "sessionId": None, "topic": TOPIC}
         return {
             "curriculumTopic": TOPIC if self.next_work == "Topic" else None,
             "curriculumCompleted": self.next_work != "Topic",
             "reviewQuestionCount": int(self.next_work == "Review"),
-            "nextAction": action, "levels": [{"level": "A1", "topics": [TOPIC]}],
+            "nextAction": action, "levels": [{"level": "A1", "topics": [TOPIC, NEXT_TOPIC] if self.scenario == "topics" else [TOPIC]}],
         }
 
     def question(self, index=None):
@@ -105,7 +106,7 @@ class StudyFixture:
         session = {
             "sessionId": self.session_id, "mode": self.mode,
             "status": "Completed" if self.completed else "Active",
-            "topic": TOPIC if self.mode == "Topic" else None,
+            "topic": self.topic if self.mode == "Topic" else None,
             "progress": {"answeredCount": len(self.results), "totalCount": len(self.questions), **counts},
             "question": None if self.completed else self.question()[0],
             "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results", "queued")
@@ -209,6 +210,13 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(401)
         elif self.route == "/api/auth/session":
             self.reply(200, USER)
+        elif self.route == "/api/words":
+            self.reply(200, [
+                {"id": 1, "english": "cat", "turkishTranslations": ["kedi"], "partOfSpeech": "Noun",
+                 "level": "A1", "topic": "Animals"},
+                {"id": 2, "english": "go", "turkishTranslations": ["gitmek"], "partOfSpeech": "Verb",
+                 "level": "A2", "topic": "Actions", "pastSimple": "went", "pastParticiple": "gone"},
+            ])
         elif self.route == "/api/study":
             if fixture.unavailable:
                 self.reply(503)
@@ -268,6 +276,12 @@ class Handler(BaseHTTPRequestHandler):
         elif fixture.foreign:
             self.reply(409, {"code": "study_session_owned_by_another_device"})
         elif path == f"{root}/continue" and not fixture.mode and fixture.next_work == "Topic":
+            fixture.start("Topic")
+            self.reply(201, fixture.snapshot())
+        elif path == root and body.get("mode") == "Topic" and fixture.scenario == "topics":
+            if fixture.mode and not body.get("replaceActiveSession"):
+                return self.reply(409)
+            fixture.topic = NEXT_TOPIC if body["curriculumTopicId"] == NEXT_TOPIC["id"] else TOPIC
             fixture.start("Topic")
             self.reply(201, fixture.snapshot())
         elif path == root and body.get("mode") == "Review" and not fixture.mode and fixture.next_work == "Review":
