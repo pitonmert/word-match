@@ -63,7 +63,7 @@ final class StudySessionModel {
     }
 
     func advance() {
-        guard !isBlocked else { return }
+        guard !isClosing, !isBlocked, feedback != nil else { return }
         feedback = nil
     }
 

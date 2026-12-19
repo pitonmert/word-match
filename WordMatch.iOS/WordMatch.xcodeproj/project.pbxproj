@@ -7,6 +7,8 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A1B2C3D4000000000000003E /* WrittenAnswerDifference.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000003D; };
+		A1B2C3D4000000000000003F /* WrittenAnswerDifference.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4000000000000003D; };
 		A1B2C3D40000000000000001 /* WordMatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000003 /* WordMatchApp.swift */; };
 		A1B2C3D40000000000000002 /* APIConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000004 /* APIConfiguration.swift */; };
 		A1B2C3D40000000000000016 /* APIClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000015 /* APIClient.swift */; };
@@ -36,6 +38,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		A1B2C3D4000000000000003D /* WrittenAnswerDifference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WrittenAnswerDifference.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000003 /* WordMatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WordMatchApp.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000004 /* APIConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIConfiguration.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000005 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -95,6 +98,7 @@
 				A1B2C3D40000000000000033 /* StudySessionModel.swift */,
 				A1B2C3D40000000000000039 /* StudyAnswerQueue.swift */,
 				A1B2C3D4000000000000003B /* StudyReportQueue.swift */,
+				A1B2C3D4000000000000003D /* WrittenAnswerDifference.swift */,
 				A1B2C3D40000000000000021 /* StudyResultsView.swift */,
 				A1B2C3D4000000000000001B /* StudyModels.swift */,
 				A1B2C3D40000000000000004 /* APIConfiguration.swift */,
@@ -222,6 +226,7 @@
 				A1B2C3D40000000000000034 /* StudySessionModel.swift in Sources */,
 				A1B2C3D4000000000000003A /* StudyAnswerQueue.swift in Sources */,
 				A1B2C3D4000000000000003C /* StudyReportQueue.swift in Sources */,
+				A1B2C3D4000000000000003E /* WrittenAnswerDifference.swift in Sources */,
 				A1B2C3D40000000000000022 /* StudyResultsView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -231,6 +236,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A1B2C3D40000000000000025 /* StudyFlowTests.swift in Sources */,
+				A1B2C3D4000000000000003F /* WrittenAnswerDifference.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -201,9 +201,7 @@ struct TopicProgress: View {
     }
 }
 
-extension StudyOutcome: Identifiable {
-    var id: Self { self }
-
+extension StudyOutcome {
     var color: Color {
         switch self {
         case .correct: MatchTheme.success

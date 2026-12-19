@@ -12,9 +12,7 @@ TOPIC = {
     "id": 1, "level": "A1", "topic": "Animals", "introducedWordCount": 0,
     "recognitionWordCount": 0, "wordCount": 2, "isCompleted": False,
 }
-TOPIC_ID = "00000000-0000-0000-0000-000000000001"
 NEXT_TOPIC = {**TOPIC, "id": 2, "topic": "Colors"}
-REVIEW_ID = "00000000-0000-0000-0000-000000000002"
 AUTH_COOKIE = "WordMatch.Auth.Development=fixture"
 LONG_PROMPT = "Bir şeyi olabildiğince açık ve anlaşılır bir biçimde ifade etmek"
 
@@ -46,9 +44,7 @@ class StudyFixture:
 
     def start(self, mode):
         self.mode = mode
-        self.session_id = REVIEW_ID if mode == "Review" else TOPIC_ID
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives"):
-            self.session_id = str(uuid4())
+        self.session_id = str(uuid4())
         self.completed = False
         self.results = []
         if mode == "Review" or self.scenario in ("retry", "takeover"):

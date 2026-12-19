@@ -8,8 +8,10 @@ struct StudySessionView: View {
     @State private var scrollPosition = ScrollPosition(edge: .top)
     @State private var isWriting = false
     @State private var accessoryHeight: CGFloat = 0
+    @State private var writtenFieldWidth: CGFloat = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     init(
@@ -32,6 +34,7 @@ struct StudySessionView: View {
     }
 
     var body: some View {
+        let advanceKey = automaticAdvanceKey
         VStack(spacing: 0) {
             if !model.isShowingResults { questionHeader }
             GeometryReader { viewport in
@@ -101,6 +104,33 @@ struct StudySessionView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { model.requestSync() }
         }
+        .task(id: advanceKey) {
+            guard let advanceKey else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(800))
+                guard !Task.isCancelled, automaticAdvanceKey == advanceKey else { return }
+                model.advance()
+            } catch {
+                // The question, visibility or eligibility changed during feedback.
+            }
+        }
+    }
+
+    private struct AutomaticAdvanceKey: Equatable {
+        let sessionId: UUID
+        let position: Int
+    }
+
+    private var automaticAdvanceKey: AutomaticAdvanceKey? {
+        guard scenePhase == .active, !voiceOverEnabled,
+              !model.isBlocked, model.errorMessage == nil,
+              let feedback = model.feedback, feedback.outcome == .correct,
+              model.session.status == .active, let next = model.session.question,
+              isDisplayingRetry == isRetryQuestion(next),
+              !model.reportQueue.contains(sessionId: model.session.id, position: feedback.question.position)
+        else { return nil }
+
+        return AutomaticAdvanceKey(sessionId: model.session.id, position: feedback.question.position)
     }
 
     private var isDisplayingWrittenQuestion: Bool {
@@ -125,6 +155,37 @@ struct StudySessionView: View {
         }
     }
 
+    private var writtenDifference: WrittenAnswerDifference? {
+        guard let feedback = model.feedback, feedback.question.kind == .written,
+              feedback.outcome == .wrong, let answer = feedback.selectedAnswer
+        else { return nil }
+
+        let candidates = feedback.acceptedAnswers
+            ?? (feedback.correctAnswer.contains(", ") ? [] : [feedback.correctAnswer])
+        return .compare(answer, acceptedAnswers: candidates)
+    }
+
+    private var writtenDifferenceFits: Bool {
+        guard let difference = writtenDifference, writtenFieldWidth > 0 else { return false }
+        let text = difference.givenSegments.map(\.text).joined()
+        return (text as NSString).size(withAttributes: [.font: WrittenAnswerField.answerFont]).width
+            <= writtenFieldWidth - 2
+    }
+
+    private func correctionText(_ segments: [WrittenAnswerDifference.Segment]) -> Text {
+        var result = AttributedString()
+        for segment in segments {
+            var part = AttributedString(segment.text)
+            switch segment.kind {
+            case .unchanged: part.foregroundColor = MatchTheme.ink
+            case .inserted: part.foregroundColor = MatchTheme.success
+            case .removed: part.foregroundColor = MatchTheme.error
+            }
+            result += part
+        }
+        return Text(result)
+    }
+
     @ViewBuilder
     private var sessionDetails: some View {
         if model.isShowingResults {
@@ -136,9 +197,23 @@ struct StudySessionView: View {
         } else if let question = model.displayedQuestion {
             if let feedback = model.feedback {
                 if question.kind == .written {
+                    if let difference = writtenDifference, !writtenDifferenceFits {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Cevabın")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MatchTheme.muted)
+                            correctionText(difference.givenSegments)
+                                .font(.system(.title3, design: .rounded))
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .surface()
+                        .accessibilityIdentifier("study.writtenDifference")
+                    }
                     let corrections = feedback.writtenCorrections
                     if !corrections.isEmpty {
-                        writtenCorrections(corrections)
+                        writtenCorrections(corrections, difference: writtenDifference)
                     }
                 } else if feedback.correctIndex == nil {
                     correctAnswer(feedback.correctAnswer)
@@ -365,6 +440,18 @@ struct StudySessionView: View {
             onEdit: model.updateDraft,
             onSubmit: { model.submit(question, writtenAnswer: model.trimmedDraft) }
         )
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+            writtenFieldWidth = width
+        }
+        .overlay {
+            if let difference = writtenDifference {
+                correctionText(difference.givenSegments)
+                    .font(.system(.title3, design: .rounded))
+                    .lineLimit(1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
         .allowsHitTesting(canEdit)
         .overlay {
             if let outcome {
@@ -412,16 +499,19 @@ struct StudySessionView: View {
         }
     }
 
-    private func writtenCorrections(_ answers: [String]) -> some View {
+    private func writtenCorrections(_ answers: [String], difference: WrittenAnswerDifference?) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(answers.count == 1 ? "Doğru cevap" : "Kabul edilen cevaplar")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(MatchTheme.muted)
                 .accessibilityAddTraits(.isHeader)
             ForEach(answers.indices, id: \.self) { index in
-                Text(answers[index])
+                let answer = answers[index]
+                let display = difference.flatMap { $0.matchedAnswer == answer ? $0.correctedSegments : nil }
+                (display.map { correctionText($0) } ?? Text(answer))
                     .font(.headline)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(answer)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -479,7 +569,7 @@ struct StudySessionView: View {
                 ZStack {
                     Text("Cevabı gönder").hidden()
                     Text("Sonraki soru").hidden()
-                    Text("Sonuçları gör").hidden()
+                    Text("Bitir").hidden()
                     Text("Tekrara geç").hidden()
                     Text(model.feedback == nil ? "Cevabı gönder" : feedbackActionTitle)
                 }
@@ -497,7 +587,7 @@ struct StudySessionView: View {
                 } label: {
                     ZStack {
                         Text("Sonraki soru").hidden()
-                        Text("Sonuçları gör").hidden()
+                        Text("Bitir").hidden()
                         Text("Tekrara geç").hidden()
                         Text(feedbackActionTitle)
                     }
@@ -516,7 +606,7 @@ struct StudySessionView: View {
 
     private var feedbackActionTitle: LocalizedStringKey {
         if model.session.status == .completed {
-            return model.session.firstRoundQuestionCount == nil ? "Sonuçları gör" : "Bitir"
+            return "Bitir"
         }
         if !isDisplayingRetry, isRetryQuestion(model.session.question) { return "Tekrara geç" }
         return "Sonraki soru"
@@ -560,10 +650,14 @@ private struct WrittenAnswerField: UIViewRepresentable {
     let onEdit: (String) -> Void
     let onSubmit: () -> Void
 
+    static var answerFont: UIFont {
+        let font = UIFont.preferredFont(forTextStyle: .title3)
+        return font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 0) } ?? font
+    }
+
     func makeUIView(context: Context) -> Field {
         let field = Field()
-        let font = UIFont.preferredFont(forTextStyle: .title3)
-        field.font = font.fontDescriptor.withDesign(.rounded).map { UIFont(descriptor: $0, size: 0) } ?? font
+        field.font = Self.answerFont
         field.adjustsFontForContentSizeCategory = true
         field.textAlignment = .center
         field.autocapitalizationType = .none
@@ -585,7 +679,7 @@ private struct WrittenAnswerField: UIViewRepresentable {
                 NSAttributedString(string: $0, attributes: [.foregroundColor: UIColor(MatchTheme.muted)])
             }
         }
-        field.textColor = UIColor(outcome == .review ? MatchTheme.warning : MatchTheme.ink)
+        field.textColor = outcome == .wrong ? .clear : UIColor(outcome == .review ? MatchTheme.warning : MatchTheme.ink)
         field.adjustsFontSizeToFitWidth = outcome == .review
         field.minimumFontSize = 14
         field.tintColor = outcome == nil ? UIColor(MatchTheme.accent) : .clear

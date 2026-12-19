@@ -108,14 +108,6 @@ struct StudySession: Codable, Identifiable, Sendable {
         let correctCount: Int
         let reviewCount: Int
         let wrongCount: Int
-
-        func count(for outcome: StudyOutcome) -> Int {
-            switch outcome {
-            case .correct: correctCount
-            case .review: reviewCount
-            case .wrong: wrongCount
-            }
-        }
     }
 }
 
@@ -153,7 +145,7 @@ enum StudyDimension: String, Codable, Sendable {
     }
 }
 
-enum StudyOutcome: String, Codable, CaseIterable, Sendable {
+enum StudyOutcome: String, Codable, Sendable {
     case correct = "Correct"
     case review = "Review"
     case wrong = "Wrong"
