@@ -33,6 +33,20 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.4.0](https://github.com/pitonmert/word-match/releases/tag/v0.4.0) - 2026-12-19
+
+### Added
+
+- Retry wrong and revealed answers at the end of web sessions until every answer is correct. Results keep the first-round answers.
+- Flag web questions before or after answering for later content review.
+- Swipe between topics or choose from a list by level on iPhone.
+- Search English and Turkish words on iPhone, filter by level and topic, and view word details.
+
+### Changed
+
+- Return home on the web without ending an active session and resume from the same question.
+- Show spelling differences in written answers, advance automatically after correct answers, and use a compact completion screen on iPhone.
+
 ## [v0.3.3](https://github.com/pitonmert/word-match/releases/tag/v0.3.3) - 2026-12-18
 
 ### Added
