@@ -384,6 +384,35 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testMixedSessionUsesReviewAndRepairsWrongAnswerInOneFlow() async throws {
+        let app = try await signIn(scenario: "mixed")
+        tap("Başla", in: app)
+        XCTAssertFalse(app.images["study.reinforcement"].exists)
+        tap("study.option.1", in: app)
+        tap("Sonraki soru", in: app)
+        XCTAssertTrue(app.textFields["study.writtenAnswer"].waitForExistence(timeout: 5))
+        app.typeText("cat")
+        tap("Cevabı gönder", in: app)
+        XCTAssertTrue(app.staticTexts["dog"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.images["study.reinforcement"].exists)
+
+        tap("study.option.0", in: app)
+        tap("Tekrara geç", in: app)
+        XCTAssertTrue(app.staticTexts["study.retry.remaining"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["cat"].exists)
+        XCTAssertFalse(app.images["study.reinforcement"].exists)
+        tap("study.option.0", in: app)
+        tap("Bitir", in: app)
+        XCTAssertTrue(app.staticTexts["Oturum tamamlandı"].waitForExistence(timeout: 8))
+        for _ in 0..<10 {
+            if try await counts().answers == 4 { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        let synced = try await counts()
+        XCTAssertEqual(synced.answers, 4)
+    }
+
+    @MainActor
     func testAllCorrectSkipsTheRetryRound() async throws {
         let app = try await signIn(scenario: "end-retry-correct")
         tap("Başla", in: app)

@@ -53,7 +53,9 @@ final class APIClient {
     }
 
     func studyOverview() async throws -> StudyOverview {
-        let request = URLRequest(url: baseURL.appending(path: "api/study"))
+        let request = URLRequest(url: baseURL.appending(path: "api/study").appending(queryItems: [
+            URLQueryItem(name: "endOfSessionRetry", value: "1"),
+        ]))
         return try decode(StudyOverview.self, from: await send(request))
     }
 

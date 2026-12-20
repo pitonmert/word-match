@@ -27,6 +27,8 @@ CAT_FEEDBACK = ", ".join(CAT_ANSWERS)
 
 class StudyFixture:
     def reset(self, scenario):
+        # Each scenario has its own account, while relaunches within a scenario retain the same queue.
+        USER["userId"] = str(uuid4())
         self.scenario = scenario
         self.topic = TOPIC
         self.signed_in = False
@@ -53,6 +55,8 @@ class StudyFixture:
         self.results = []
         if mode == "Review" or self.scenario in ("retry", "takeover"):
             self.questions = [WRITTEN]
+        elif self.scenario == "mixed":
+            self.questions = [CHOICE, ("kedi", "cat", []), ("dog", "köpek", ["köpek", "kedi"])]
         elif self.scenario == "consecutive-writing":
             self.questions = [("kedi", CAT_FEEDBACK, []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
         elif self.scenario == "written-alternatives":
@@ -71,7 +75,8 @@ class StudyFixture:
         else:
             self.questions = [CHOICE, WRITTEN]
         self.first_round_count = len(self.questions)
-        self.word_ids = list(range(1, len(self.questions) + 1))
+        self.word_ids = [1, 1, 2] if self.scenario == "mixed" and mode == "Topic" else list(range(1, len(self.questions) + 1))
+        self.introductions = [True, True, False] if self.scenario == "mixed" and mode == "Topic" else [mode != "Review"] * len(self.questions)
 
     def overview(self):
         action = None
@@ -104,7 +109,7 @@ class StudyFixture:
             "position": index, "wordId": self.word_ids[index],
             "dimension": "WrittenRecognition" if options else "WrittenRecall",
             "kind": "MultipleChoice" if options else "Written",
-            "prompt": prompt, "options": options, "isIntroduction": True,
+            "prompt": prompt, "options": options, "isIntroduction": self.introductions[index],
         }
         return question, correct
 
@@ -122,9 +127,9 @@ class StudyFixture:
                         "strengthenedWordCount": 0, "nextReviewAtUtc": None, "topicCompleted": False,
                         "reviewQuestionCount": 0},
         }
-        if self.scenario in ("end-retry", "end-retry-correct"):
+        if self.scenario in ("end-retry", "end-retry-correct", "mixed"):
             session["firstRoundQuestionCount"] = self.first_round_count
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives", "mixed"):
             session["revision"] = str(len(self.results))
             session["questionPackage"] = []
             for index in range(len(self.results), len(self.questions)):
@@ -138,7 +143,7 @@ class StudyFixture:
         return session
 
     def answer(self, payload):
-        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed"):
             if self.answers_offline:
                 return 503, {}
             if self.last_receipt and payload == self.last_receipt[0]:
@@ -160,17 +165,18 @@ class StudyFixture:
         matches = selected == correct or (written is not None and " ".join(written.split()).lower() in accepted)
         outcome = "Review" if selected is None else "Correct" if matches else "Wrong"
         self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
-                             "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": True})
-        if self.scenario in ("end-retry", "end-retry-correct") and outcome != "Correct":
+                             "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": question["isIntroduction"]})
+        if self.scenario in ("end-retry", "end-retry-correct", "mixed") and outcome != "Correct":
             self.questions.append(self.questions[question["position"]])
             self.word_ids.append(question["wordId"])
+            self.introductions.append(question["isIntroduction"])
         self.completed = len(self.results) == len(self.questions)
         if self.scenario == "retry":
             return 503, {}
         receipt = {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
                    "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
                    "isComplete": self.completed, "session": self.snapshot()}
-        if self.scenario in ("queued", "end-retry", "end-retry-correct"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed"):
             if self.scenario == "queued":
                 receipt["session"].pop("questionPackage")
             self.last_receipt = (payload, receipt)

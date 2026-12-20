@@ -131,6 +131,7 @@ struct StudyQuestion: Codable, Sendable {
     let kind: Kind
     let prompt: String
     let options: [String]
+    let isIntroduction: Bool?
 
     enum Kind: String, Codable, Sendable {
         case multipleChoice = "MultipleChoice"
@@ -205,7 +206,8 @@ struct StudyPackagedQuestion: Codable, Sendable {
         Self(
             question: StudyQuestion(
                 position: position, wordId: question.wordId, dimension: question.dimension,
-                kind: question.kind, prompt: question.prompt, options: question.options
+                kind: question.kind, prompt: question.prompt, options: question.options,
+                isIntroduction: question.isIntroduction
             ),
             correctAnswer: correctAnswer, correctIndex: correctIndex, acceptedAnswers: acceptedAnswers
         )

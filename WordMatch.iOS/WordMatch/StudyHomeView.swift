@@ -174,14 +174,12 @@ struct StudyHomeView: View {
         let action = overview.nextAction
         let hasReview = overview.reviewQuestionCount > 0
         let canStudy = action != nil || hasReview
-        let pendingResults = action?.pendingResults
         let homeTopic = overview.homeTopic
         let topics = overview.levels.flatMap(\.topics)
         let cards = Self.cards(topics, including: homeTopic)
         let topicsByID = Dictionary(uniqueKeysWithValues: cards.compactMap { topic in
             topic.id.map { ($0, topic) }
         })
-        let topic = selectedID.flatMap { topicsByID[$0] } ?? homeTopic
         let showSpecialCard = homeTopic == nil
         let pageCount = cards.compactMap(\.id).count + (showSpecialCard ? 1 : 0)
         let sideInset: CGFloat = 40
@@ -237,14 +235,6 @@ struct StudyHomeView: View {
                     Label("Çalışma başka bir cihazda açık", systemImage: "rectangle.on.rectangle")
                         .font(.subheadline)
                         .foregroundStyle(MatchTheme.muted)
-                }
-                if let topic {
-                    let remaining = topic.recognitionWordCount - topic.introducedWordCount
-                    if remaining > 0 && pendingResults == nil {
-                        Label("\(remaining) kelimeyi yazman kaldı", systemImage: "pencil")
-                            .font(.subheadline)
-                            .foregroundStyle(MatchTheme.muted)
-                    }
                 }
                 if let error = actionError ?? refreshError {
                     Text(error).foregroundStyle(MatchTheme.error)

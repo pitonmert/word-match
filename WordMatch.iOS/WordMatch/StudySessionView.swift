@@ -269,11 +269,18 @@ struct StudySessionView: View {
             .accessibilityLabel("Kapat")
             .disabled(model.operationInProgress)
 
-            if model.session.mode == .review {
+            let isReview = model.session.mode == .review ||
+                (model.displayedQuestion?.isIntroduction == false && !isDisplayingRetry)
+            if isReview {
                 Image(systemName: "arrow.clockwise")
                     .foregroundStyle(MatchTheme.muted)
+                    .frame(width: 20)
                     .accessibilityLabel("Pekiştirme")
                     .accessibilityIdentifier("study.reinforcement")
+            } else {
+                Color.clear
+                    .frame(width: 20, height: 1)
+                    .accessibilityHidden(true)
             }
 
             if isDisplayingRetry {
