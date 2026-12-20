@@ -379,6 +379,26 @@ describe("StudySessionPage", () => {
     expect(screen.queryByText("Yeni kelime")).not.toBeInTheDocument();
   });
 
+  it("marks a scheduled review within a topic session", () => {
+    renderSession({
+      ...activeSession,
+      mode: "Topic",
+      firstRoundQuestionCount: 3,
+      question: {
+        ...activeSession.question!,
+        position: 2,
+        isIntroduction: false,
+      },
+    });
+
+    expect(
+      screen.getByRole("button", { name: "Pekiştirme sorusu" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Şimdi yazamam" }),
+    ).not.toBeInTheDocument();
+  });
+
   it("defers a skill from the question content without answering", async () => {
     const writtenSession = makeWrittenSession();
     vi.mocked(deferStudySkill).mockResolvedValue({

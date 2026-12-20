@@ -115,7 +115,9 @@ export type StudyAnswer = z.infer<typeof studyAnswerSchema>;
 export const studyOverviewQueryKey = ["study", "overview"] as const;
 
 export function fetchStudyOverview(signal?: AbortSignal) {
-  return apiRequest("/api/study", studyOverviewSchema, { signal });
+  return apiRequest("/api/study?endOfSessionRetry=1", studyOverviewSchema, {
+    signal,
+  });
 }
 
 /**
@@ -153,9 +155,13 @@ export function continueStudySession() {
 
 /** Transfers the currently open Study work to this browser. */
 export function takeOverStudySession() {
-  return apiRequest("/api/study-sessions/takeover", studySessionSchema, {
-    method: "POST",
-  });
+  return apiRequest(
+    "/api/study-sessions/takeover?endOfSessionRetry=1",
+    studySessionSchema,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function continueAfterStudySession(sessionId: string) {
@@ -167,9 +173,13 @@ export function continueAfterStudySession(sessionId: string) {
 }
 
 export function fetchStudySession(sessionId: string, signal?: AbortSignal) {
-  return apiRequest(`/api/study-sessions/${sessionId}`, studySessionSchema, {
-    signal,
-  });
+  return apiRequest(
+    `/api/study-sessions/${sessionId}?endOfSessionRetry=1`,
+    studySessionSchema,
+    {
+      signal,
+    },
+  );
 }
 
 export function answerStudyQuestion(
@@ -180,7 +190,7 @@ export function answerStudyQuestion(
   writtenAnswer: string | null,
 ) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/answers`,
+    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1`,
     studyAnswerSchema,
     {
       method: "POST",

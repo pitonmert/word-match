@@ -5,6 +5,8 @@ namespace WordMatch.API.Features.Study;
 public sealed class StudyPlanner
 {
     public const int ReviewSessionSize = 10;
+    public const int TopicSessionWordLimit = 5;
+    public const int TopicSessionReviewLimit = 5;
 
     public static readonly IReadOnlyList<VocabularyMasteryDimension> SupportedDimensions =
     [
@@ -16,7 +18,8 @@ public sealed class StudyPlanner
         IReadOnlyList<CurriculumWordCandidate> topicWords,
         IReadOnlySet<StudyQuestionKey> answeredDimensions,
         IReadOnlySet<VocabularyMasteryDimension> deferredDimensions,
-        IReadOnlySet<StudyQuestionKey> excludedQuestions
+        IReadOnlySet<StudyQuestionKey> excludedQuestions,
+        int wordLimit = int.MaxValue
     )
     {
         var allowedDimensions = ResolveAllowedDimensions(deferredDimensions);
@@ -39,7 +42,13 @@ public sealed class StudyPlanner
             return [];
 
         var selected = new List<PlannedStudyQuestion>();
-        var groupWords = nextGroup.OrderBy(item => item.WordSortOrder).ToList();
+        var groupWords = nextGroup
+            .Where(candidate => allowedDimensions.Any(dimension =>
+                !answeredDimensions.Contains(new StudyQuestionKey(candidate.Word.Id, dimension))
+                && !excludedQuestions.Contains(new StudyQuestionKey(candidate.Word.Id, dimension))))
+            .OrderBy(item => item.WordSortOrder)
+            .Take(wordLimit)
+            .ToList();
         var recognition = VocabularyMasteryDimension.WrittenRecognition;
         var recall = VocabularyMasteryDimension.WrittenRecall;
         if (allowedDimensions.Contains(recognition))
@@ -76,7 +85,8 @@ public sealed class StudyPlanner
         IReadOnlyList<UserWordMastery> masteries,
         IReadOnlySet<VocabularyMasteryDimension> deferredDimensions,
         IReadOnlySet<StudyQuestionKey> excludedQuestions,
-        DateTimeOffset now
+        DateTimeOffset now,
+        int limit = ReviewSessionSize
     )
     {
         var allowedDimensions = ResolveAllowedDimensions(deferredDimensions);
@@ -90,7 +100,7 @@ public sealed class StudyPlanner
             .ThenBy(item => item.Stage)
             .ThenBy(item => item.WordId)
             .ThenBy(item => item.Dimension)
-            .Take(ReviewSessionSize)
+            .Take(limit)
             .Select(item => new PlannedStudyQuestion(item.Word, item.Dimension, false))
             .ToList();
     }

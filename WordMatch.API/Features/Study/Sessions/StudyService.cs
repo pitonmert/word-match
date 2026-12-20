@@ -60,7 +60,7 @@ public sealed class StudyService(
             answeredDimensions,
             pausedDimensions
         );
-        var canStartReview = HasCompletedTopic(activeTopics, completedWordIds);
+        var canStartReview = WantsEndOfSessionRetry || HasCompletedTopic(activeTopics, completedWordIds);
         var activeSession = await db
             .StudySessions.AsNoTracking()
             .Include(item => item.CurriculumTopic)
@@ -163,7 +163,7 @@ public sealed class StudyService(
         var topics = await LoadCurriculumTopicsAsync(cancellationToken);
         var answeredDimensions = await LoadAnsweredDimensionsAsync(userId, cancellationToken);
         var completedWordIds = GetCompletedWordIds(answeredDimensions);
-        var canStartReview = HasCompletedTopic(topics, completedWordIds);
+        var canStartReview = WantsEndOfSessionRetry || HasCompletedTopic(topics, completedWordIds);
         var now = timeProvider.GetUtcNow();
         var pausedDimensions = await LoadPausedDimensionsAsync(userId, now, cancellationToken);
         var targetTopic =
@@ -266,7 +266,7 @@ public sealed class StudyService(
             cancellationToken
         );
         await EnsureActiveSessionIsOwnedAsync(activeSession, deviceId, cancellationToken);
-        if (activeSession?.Mode == StudySessionMode.Topic)
+        if (activeSession is not null && (WantsEndOfSessionRetry || activeSession.Mode == StudySessionMode.Topic))
         {
             return new StartStudySessionResult(
                 false,
@@ -388,6 +388,15 @@ public sealed class StudyService(
         if (activeSessionExists)
             throw new StudyConflictException("Devam eden bir çalışma zaten açık.");
 
+        var returnTopicId =
+            sourceSession.Mode == StudySessionMode.Topic
+                ? sourceSession.CurriculumTopicId
+                : sourceSession.ReturnToCurriculumTopicId;
+        if (WantsEndOfSessionRetry)
+            return await StartTopicContinuationAsync(
+                userId, returnTopicId, null, cancellationToken, deviceId, sourceSession
+            );
+
         var topics = await LoadCurriculumTopicsAsync(cancellationToken);
         var answeredDimensions = await LoadAnsweredDimensionsAsync(userId, cancellationToken);
         var now = timeProvider.GetUtcNow();
@@ -404,10 +413,6 @@ public sealed class StudyService(
             now,
             cancellationToken
         );
-        var returnTopicId =
-            sourceSession.Mode == StudySessionMode.Topic
-                ? sourceSession.CurriculumTopicId
-                : sourceSession.ReturnToCurriculumTopicId;
         if (reviewPlan.Count > 0)
         {
             var reviewSession = new StudySession
@@ -463,10 +468,17 @@ public sealed class StudyService(
             preferredTopic is not null
             && IsTopicPlannable(preferredTopic, answeredDimensions, pausedDimensions)
                 ? preferredTopic
-                : ResolveNextPlannableTopic(topics, answeredDimensions, pausedDimensions);
+                : WantsEndOfSessionRetry
+                    ? FindCurrentPlannableTopic(
+                        topics.Where(item => item.Status == CurriculumTopicStatus.Active).ToList(),
+                        answeredDimensions,
+                        pausedDimensions
+                    )
+                    : ResolveNextPlannableTopic(topics, answeredDimensions, pausedDimensions);
+        var mode = targetTopic is null ? StudySessionMode.Review : StudySessionMode.Topic;
         var plan = await CreatePlanAsync(
             userId,
-            StudySessionMode.Topic,
+            mode,
             targetTopic,
             topics,
             answeredDimensions,
@@ -491,8 +503,9 @@ public sealed class StudyService(
         {
             UserId = userId,
             OwnerDeviceId = deviceId,
-            Mode = StudySessionMode.Topic,
-            CurriculumTopicId = targetTopic.Id,
+            Mode = mode,
+            CurriculumTopicId = targetTopic?.Id,
+            ReturnToCurriculumTopicId = mode == StudySessionMode.Review ? preferredTopicId : null,
             StartedAtUtc = now,
             LastActivityAtUtc = now,
         };
@@ -610,7 +623,32 @@ public sealed class StudyService(
         if (session.FirstRoundQuestionCount is not int firstRoundCount
             || question.Position < firstRoundCount)
         {
-            await RecordProgressAsync(userId, question, outcome, now, cancellationToken);
+            if (
+                session.FirstRoundQuestionCount is not null
+                && question.IsIntroduction
+                && outcome != StudyOutcome.Correct
+            )
+                await EnsureIntroductionAsync(userId, question.WordId, now, cancellationToken);
+            else
+                await RecordProgressAsync(userId, question, outcome, now, cancellationToken);
+        }
+        else if (outcome == StudyOutcome.Correct)
+        {
+            var original = session.Questions.FirstOrDefault(item =>
+                item.Position < firstRoundCount && item.WordId == question.WordId
+                && item.Dimension == question.Dimension && item.IsIntroduction);
+            if (
+                original is not null
+                && !await db.UserWordMastery.AnyAsync(
+                    item => item.UserId == userId && item.WordId == question.WordId
+                        && item.Dimension == question.Dimension,
+                    cancellationToken
+                )
+            )
+            {
+                // Keep the initial outcome for scheduling after the learner repairs the answer.
+                await RecordProgressAsync(userId, original, original.Outcome!.Value, now, cancellationToken);
+            }
         }
 
         if (session.FirstRoundQuestionCount is not null && outcome != StudyOutcome.Correct)
@@ -629,6 +667,7 @@ public sealed class StudyService(
                 CorrectIndex = question.CorrectIndex,
                 AcceptedAnswersSnapshot = question.AcceptedAnswersSnapshot,
                 IsRetry = true,
+                IsIntroduction = question.IsIntroduction,
             });
         }
 
@@ -678,23 +717,21 @@ public sealed class StudyService(
             db.UserWordMastery.Add(existingMastery);
         }
 
-        var introduction = await db.UserWordIntroductions.SingleOrDefaultAsync(
-            item => item.UserId == userId && item.WordId == question.WordId,
-            cancellationToken
-        );
-        if (introduction is null)
-        {
-            db.UserWordIntroductions.Add(
-                new UserWordIntroduction
-                {
-                    UserId = userId,
-                    WordId = question.WordId,
-                    IntroducedAtUtc = now,
-                }
-            );
-        }
-
+        await EnsureIntroductionAsync(userId, question.WordId, now, cancellationToken);
         MasteryScheduler.Apply(existingMastery, outcome, now);
+    }
+
+    private async Task EnsureIntroductionAsync(
+        string userId, int wordId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        if (!await db.UserWordIntroductions.AnyAsync(
+                item => item.UserId == userId && item.WordId == wordId, cancellationToken))
+            db.UserWordIntroductions.Add(new UserWordIntroduction
+            {
+                UserId = userId,
+                WordId = wordId,
+                IntroducedAtUtc = now,
+            });
     }
 
     public async Task ReportQuestionAsync(
@@ -962,21 +999,54 @@ public sealed class StudyService(
                 topicWords,
                 answeredDimensions,
                 deferredDimensions,
-                excludedQuestions
+                excludedQuestions,
+                WantsEndOfSessionRetry ? StudyPlanner.TopicSessionWordLimit : int.MaxValue
             );
+            if (WantsEndOfSessionRetry && plan.Count > 0)
+            {
+                var learningWordIds = plan.Select(item => item.Word.Id).ToHashSet();
+                var review = await LoadReviewPlanAsync(
+                    userId, answeredDimensions, deferredDimensions, excludedQuestions,
+                    now, StudyPlanner.TopicSessionReviewLimit, learningWordIds, cancellationToken
+                );
+                plan = [.. plan, .. review];
+            }
         }
         else
         {
-            var masteries = await db
-                .UserWordMastery.AsNoTracking()
-                .Include(item => item.Word)
-                .Where(item => item.UserId == userId)
-                .ToListAsync(cancellationToken);
-
-            plan = planner.CreateReviewPlan(masteries, deferredDimensions, excludedQuestions, now);
+            plan = await LoadReviewPlanAsync(
+                userId, answeredDimensions, deferredDimensions, excludedQuestions,
+                now, StudyPlanner.ReviewSessionSize, [], cancellationToken
+            );
         }
 
         return plan.Count <= limit ? plan : plan.Take(limit).ToList();
+    }
+
+    private async Task<IReadOnlyList<PlannedStudyQuestion>> LoadReviewPlanAsync(
+        string userId,
+        IReadOnlySet<StudyQuestionKey> answeredDimensions,
+        IReadOnlySet<VocabularyMasteryDimension> deferredDimensions,
+        IReadOnlySet<StudyQuestionKey> excludedQuestions,
+        DateTimeOffset now,
+        int limit,
+        HashSet<int> learningWordIds,
+        CancellationToken cancellationToken
+    )
+    {
+        var masteries = await db.UserWordMastery.AsNoTracking()
+            .Include(item => item.Word)
+            .Where(item => item.UserId == userId && item.NextReviewAtUtc <= now)
+            .ToListAsync(cancellationToken);
+        if (WantsEndOfSessionRetry)
+        {
+            var completedWords = GetCompletedWordIds(answeredDimensions);
+            masteries = masteries.Where(item =>
+                completedWords.Contains(item.WordId) && !learningWordIds.Contains(item.WordId)
+            ).ToList();
+        }
+
+        return planner.CreateReviewPlan(masteries, deferredDimensions, excludedQuestions, now, limit);
     }
 
     private void AppendQuestions(
@@ -1487,7 +1557,7 @@ public sealed class StudyService(
             new StudySummaryResponse(
                 wordIds.Count(completedWordIds.Contains),
                 answered
-                    .Where(item => !item.IsIntroduction)
+                    .Where(item => !item.IsIntroduction && !item.IsRetry)
                     .Select(item => item.WordId)
                     .Distinct()
                     .Count(),

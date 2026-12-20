@@ -565,7 +565,10 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
                 )}
               </Button>
             }
-            isReinforcement={displaySession.mode === "Review"}
+            isReinforcement={
+              displaySession.mode === "Review" ||
+              (!question.isIntroduction && !inRetry)
+            }
             question={question}
             titleRef={titleRef}
           />

@@ -581,6 +581,7 @@ describe("StudyHomePage", () => {
       ...overview,
       curriculumTopic: null,
       curriculumCompleted: true,
+      reviewQuestionCount: 0,
       nextAction: null,
     });
     renderHome();
@@ -594,6 +595,28 @@ describe("StudyHomePage", () => {
     expect(
       screen.queryByRole("button", { name: /Pekiştir/ }),
     ).not.toBeInTheDocument();
+  });
+
+  it("starts a review when no new topic remains and reviews are due", async () => {
+    vi.mocked(fetchStudyOverview).mockResolvedValue({
+      ...overview,
+      curriculumTopic: null,
+      curriculumCompleted: true,
+      nextAction: null,
+      reviewQuestionCount: 5,
+    });
+    vi.mocked(continueStudySession).mockResolvedValue({
+      ...session,
+      mode: "Review",
+      topic: null,
+    });
+    const user = userEvent.setup();
+    renderHome();
+    expect(
+      await screen.findByRole("heading", { name: "Pekiştirme" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tekrarı başlat" }));
+    expect(continueStudySession).toHaveBeenCalledOnce();
   });
 
   it("renders loading and retries an overview error", async () => {

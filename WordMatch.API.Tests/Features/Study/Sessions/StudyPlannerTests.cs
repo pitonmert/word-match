@@ -58,6 +58,25 @@ public class StudyPlannerTests
     }
 
     [Fact]
+    public void MixedTopicLimitSelectsFiveIncompleteWordsWithoutCuttingTheirDirections()
+    {
+        var words = CreateCandidates(8, groupSize: 8);
+        var answered = StudyPlanner.SupportedDimensions
+            .Select(dimension => new StudyQuestionKey(1, dimension))
+            .Append(new StudyQuestionKey(2, VocabularyMasteryDimension.WrittenRecognition))
+            .ToHashSet();
+
+        var plan = new StudyPlanner().CreateTopicPlan(
+            words, answered, NoDeferrals, NoQuestionExclusions, StudyPlanner.TopicSessionWordLimit
+        );
+
+        Assert.Equal(9, plan.Count);
+        Assert.Equal(Enumerable.Range(2, 5), plan.Select(item => item.Word.Id).Distinct().Order());
+        Assert.Equal(4, plan.Count(item => item.Dimension == VocabularyMasteryDimension.WrittenRecognition));
+        Assert.Equal(5, plan.Count(item => item.Dimension == VocabularyMasteryDimension.WrittenRecall));
+    }
+
+    [Fact]
     public void CompletedFirstGroupAdvancesToTheNextExplicitGroup()
     {
         var words = CreateCandidates(10, groupSize: 5);

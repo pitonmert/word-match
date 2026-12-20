@@ -89,19 +89,23 @@ export default function StudyHomePage() {
     return <StudyHomeError onRetry={() => void overview.refetch()} />;
   }
 
-  const { curriculumTopic, nextAction, levels } = overview.data;
+  const { curriculumTopic, nextAction, levels, reviewQuestionCount } =
+    overview.data;
   const topics = levels.flatMap((level) => level.topics);
   const selectedTopic =
     selectedTopicId === null
       ? null
       : (topics.find((topic) => topic.id === selectedTopicId) ?? null);
   const resume = nextAction?.kind === "Resume" ? nextAction : null;
+  const reviewOnly = nextAction === null && reviewQuestionCount > 0;
   const homeTopic = nextAction?.pendingResults
     ? nextAction.pendingResults.topic
     : nextAction?.kind === "Resume"
       ? nextAction.topic
-      : (nextAction?.topic ?? curriculumTopic);
+      : (nextAction?.topic ?? (reviewOnly ? null : curriculumTopic));
   const actionTopic = selectedTopic ?? homeTopic;
+  const canStartReview =
+    reviewOnly && (selectedTopic === null || selectedTopic.isCompleted);
   const isResuming =
     resume !== null && (!selectedTopic || selectedTopic.id === homeTopic?.id);
   const actionTopicIndex = actionTopic
@@ -137,7 +141,7 @@ export default function StudyHomePage() {
       resumeSession.mutate(resume.sessionId);
       return;
     }
-    if (selectedTopic === null) {
+    if (selectedTopic === null || canStartReview) {
       continueSession.mutate();
       return;
     }
@@ -188,7 +192,7 @@ export default function StudyHomePage() {
               ) : (
                 <header className="grid justify-items-center gap-1 text-center">
                   <h1 className="type-page-title">
-                    {nextAction?.kind === "Resume"
+                    {nextAction?.kind === "Resume" || canStartReview
                       ? "Pekiştirme"
                       : "Tüm konuları tamamladın"}
                   </h1>
@@ -222,7 +226,9 @@ export default function StudyHomePage() {
                 isPending={takeOverSession.isPending}
                 onTakeOver={() => takeOverSession.mutate()}
               />
-            ) : nextAction ? (
+            ) : nextAction ||
+              canStartReview ||
+              (selectedTopic && !selectedTopic.isCompleted) ? (
               <Button
                 className="justify-center"
                 disabled={isPending}
@@ -237,7 +243,9 @@ export default function StudyHomePage() {
                     ? resume?.pendingResults
                       ? "Sonuçları gör"
                       : "Devam et"
-                    : "Başla"}
+                    : canStartReview
+                      ? "Tekrarı başlat"
+                      : "Başla"}
               </Button>
             ) : null}
           </div>

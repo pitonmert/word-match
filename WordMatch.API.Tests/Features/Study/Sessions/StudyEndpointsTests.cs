@@ -1189,6 +1189,119 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
+    public async Task NewWordRequiresBothCorrectDirectionsAndRepairKeepsTheInitialFailure()
+    {
+        using var client = CreateClient();
+        var email = await RegisterAsync(client);
+        const string options = "?questionPackage=1&endOfSessionRetry=1";
+        var session = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions/continue" + options, new { }));
+        var first = session.GetProperty("question");
+        var firstWordId = first.GetProperty("wordId").GetInt32();
+        var total = session.GetProperty("firstRoundQuestionCount").GetInt32();
+
+        session = await AnswerPackagedAsync(client, session, reveal: true);
+        Assert.Equal(0, session.GetProperty("topic").GetProperty("recognitionWordCount").GetInt32());
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            Assert.False(await db.UserWordMastery.AnyAsync(item => item.User.Email == email));
+            Assert.True(await db.UserWordIntroductions.AnyAsync(item => item.User.Email == email));
+        }
+
+        for (var position = 1; position < total; position++)
+            session = await AnswerPackagedAsync(client, session);
+        Assert.Equal("Active", session.GetProperty("status").GetString());
+        Assert.Equal(3, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+        Assert.Equal(firstWordId, session.GetProperty("question").GetProperty("wordId").GetInt32());
+        session = await AnswerPackagedAsync(client, session);
+        Assert.Equal("Completed", session.GetProperty("status").GetString());
+        Assert.Equal(4, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+        await using var finalScope = factory.Services.CreateAsyncScope();
+        var finalDb = finalScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var repaired = await finalDb.UserWordMastery.SingleAsync(item =>
+            item.User.Email == email && item.WordId == firstWordId
+            && item.Dimension == VocabularyMasteryDimension.WrittenRecognition);
+        Assert.Equal(StudyOutcome.Review, repaired.LastOutcome);
+        Assert.Equal(0, repaired.Stage);
+        Assert.Equal(1, repaired.ReviewCount);
+        Assert.InRange(repaired.NextReviewAtUtc, DateTimeOffset.UtcNow.AddMinutes(8), DateTimeOffset.UtcNow.AddMinutes(11));
+    }
+
+    [Fact]
+    public async Task MixedContinuationKeepsLegacyProgressAndAppendsFiveDueReviews()
+    {
+        using var client = CreateClient();
+        var email = await RegisterAsync(client);
+        var source = await StartTopicAsync(client);
+        while (source.GetProperty("status").GetString() == "Active")
+            source = await AnswerUnknownAndReadSessionAsync(client, source);
+        Assert.True(source.GetProperty("topic").GetProperty("isCompleted").GetBoolean());
+        await MakeMasteryDueAsync(email);
+
+        const string options = "?questionPackage=1&endOfSessionRetry=1";
+        var url = $"/api/study-sessions/{source.GetProperty("sessionId").GetGuid()}/continue" + options;
+        var session = await ReadJsonAsync(await PostAsync(client, url, new { }));
+        Assert.Equal("Topic", session.GetProperty("mode").GetString());
+        var questions = session.GetProperty("questionPackage").EnumerateArray()
+            .Select(item => item.GetProperty("question")).ToList();
+        var introductions = questions.Where(item => item.GetProperty("isIntroduction").GetBoolean()).ToList();
+        var reviews = questions.Where(item => !item.GetProperty("isIntroduction").GetBoolean()).ToList();
+        Assert.NotEmpty(introductions);
+        Assert.InRange(introductions.Select(item => item.GetProperty("wordId").GetInt32()).Distinct().Count(), 1, 5);
+        Assert.InRange(questions.Count, 1, 15);
+        Assert.Equal(5, reviews.Count);
+        Assert.Equal(introductions.Concat(reviews).Select(item => item.GetProperty("position").GetInt32()),
+            questions.Select(item => item.GetProperty("position").GetInt32()));
+        Assert.Empty(introductions.Select(item => item.GetProperty("wordId").GetInt32())
+            .Intersect(reviews.Select(item => item.GetProperty("wordId").GetInt32())));
+        var overview = await client.GetFromJsonAsync<JsonElement>("/api/study?endOfSessionRetry=1");
+        Assert.True(GetTopics(overview).First().GetProperty("isCompleted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task UnifiedContinueFallsBackToDueReviewsAndResumesThem()
+    {
+        using var client = CreateClient();
+        var email = await RegisterAsync(client);
+        for (var index = 0; index < WordMatchApiFactory.TopicOrder.Length; index++)
+        {
+            var source = await StartTopicAsync(client);
+            while (source.GetProperty("status").GetString() == "Active")
+                source = await AnswerUnknownAndReadSessionAsync(client, source);
+        }
+
+        await MakeMasteryDueAsync(email);
+        const string options = "?questionPackage=1&endOfSessionRetry=1";
+        var session = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions/continue" + options, new { }));
+        Assert.Equal("Review", session.GetProperty("mode").GetString());
+        Assert.InRange(session.GetProperty("firstRoundQuestionCount").GetInt32(), 1, 10);
+        var resumed = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions/continue" + options, new { }));
+        Assert.Equal(session.GetProperty("sessionId").GetGuid(), resumed.GetProperty("sessionId").GetGuid());
+    }
+
+    private async Task<JsonElement> AnswerPackagedAsync(HttpClient client, JsonElement session, bool reveal = false)
+    {
+        var packaged = session.GetProperty("questionPackage")[0];
+        var question = packaged.GetProperty("question");
+        var correct = packaged.GetProperty("correctIndex");
+        var selectedIndex = !reveal && correct.ValueKind == JsonValueKind.Number ? correct.GetInt32() : (int?)null;
+        var writtenAnswer = !reveal && correct.ValueKind != JsonValueKind.Number
+            ? packaged.GetProperty("acceptedAnswers")[0].GetString() : null;
+        using var response = await PostAsync(client,
+            $"/api/study-sessions/{session.GetProperty("sessionId").GetGuid()}/answers?questionPackage=1&endOfSessionRetry=1",
+            new
+            {
+                position = question.GetProperty("position").GetInt32(),
+                wordId = question.GetProperty("wordId").GetInt32(),
+                selectedIndex,
+                writtenAnswer,
+                expectedRevision = session.GetProperty("revision").GetString()
+            });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await ReadJsonAsync(response)).GetProperty("session");
+    }
+
+    [Fact]
     public async Task FailedQuestionsRemainInAnOptedInSessionAcrossRetriesAndTakeover()
     {
         using var phone = CreateClient();
