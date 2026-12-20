@@ -44,22 +44,90 @@ final class StudyFlowTests: XCTestCase {
     @MainActor
     func testTopicNavigationAndReplacement() async throws {
         let app = try await signIn(scenario: "topics")
+        XCTAssertTrue(app.buttons["study.topic.1"].waitForExistence(timeout: 8))
+        capture("carousel-first", in: app)
+        XCTAssertFalse(app.staticTexts["Başla"].exists)
+        XCTAssertFalse(app.staticTexts["1 / 3"].exists)
+        let carousel = app.scrollViews["study.topics"]
+        XCTAssertFalse(app.buttons["study.previousTopic"].exists)
+        XCTAssertFalse(app.buttons["study.nextTopic"].exists)
+        carousel.swipeLeft()
+        XCTAssertTrue(app.buttons["study.topic.2"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("carousel-middle", in: app)
+        carousel.swipeLeft()
+        XCTAssertTrue(app.buttons["study.topic.3"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        carousel.swipeRight()
+        XCTAssertTrue(app.buttons["study.topic.2"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        carousel.swipeRight()
+        XCTAssertTrue(app.buttons["study.topic.1"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         tap("Başla", in: app)
         tap("Kapat", in: app)
         XCTAssertTrue(app.buttons["Devam et"].waitForExistence(timeout: 8))
         app.scrollViews["study.topics"].swipeLeft()
-        XCTAssertTrue(app.staticTexts["Renkler"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(app.buttons["study.topic.2"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        capture("carousel-second", in: app)
         tap("Başla", in: app)
         tap("Vazgeç", in: app)
         tap("Tüm konular", in: app)
-        app.buttons.containing(NSPredicate(format: "label CONTAINS %@", "Hayvanlar")).firstMatch.tap()
+        let topicRow = app.collectionViews.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Hayvanlar")).firstMatch
+        XCTAssertTrue(topicRow.waitForExistence(timeout: 5))
+        topicRow.tap()
         XCTAssertTrue(app.buttons["Devam et"].wait(for: \.isHittable, toEqual: true, timeout: 5))
-        tap("Sonraki konu", in: app)
+        carousel.coordinate(withNormalizedOffset: CGVector(dx: 0.985, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["study.topic.2"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["Konuyu değiştir"].exists)
         tap("Başla", in: app)
         tap("Konuyu değiştir", in: app)
         tap("Kapat", in: app)
         XCTAssertTrue(app.buttons["Devam et"].wait(for: \.isHittable, toEqual: true, timeout: 8))
-        XCTAssertTrue(app.staticTexts["Renkler"].isHittable)
+        XCTAssertTrue(app.buttons["study.topic.2"].isHittable)
+    }
+
+    @MainActor
+    func testEqualTopicCardSizes() async throws {
+        let app = try await signIn(scenario: "card-layout")
+        let first = app.buttons["study.topic.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let expected = first.frame
+        XCTAssertEqual(first.value as? String, "Pekiştirme, 1 soru")
+        let carousel = app.scrollViews["study.topics"]
+        capture("equal-review", in: app)
+
+        for id in 1...4 {
+            carousel.swipeLeft()
+            let card = app.descendants(matching: .any)["study.topic.\(id)"]
+            XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertEqual(card.frame.width, expected.width, accuracy: 1)
+            XCTAssertEqual(card.frame.height, expected.height, accuracy: 1)
+            XCTAssertEqual(card.frame.minY, expected.minY, accuracy: 1)
+            XCTAssertFalse(app.staticTexts["1 soru tekrar bekliyor"].exists)
+            capture("equal-card-\(id)", in: app)
+        }
+
+        let completed = app.descendants(matching: .any)["study.topic.4"]
+        XCTAssertTrue((completed.value as? String)?.contains("Tamamlandı") == true)
+        XCTAssertFalse(app.staticTexts["Tamamlandı"].exists)
+    }
+
+    @MainActor
+    func testEqualTopicCardSizesAtAccessibilityTextSize() async throws {
+        let app = try await signIn(scenario: "card-layout", launchArguments: [
+            "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
+        ])
+        let first = app.buttons["study.topic.0"]
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        let expected = first.frame
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.55))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.55))
+
+        for id in 1...4 {
+            start.press(forDuration: 0.05, thenDragTo: end)
+            let card = app.descendants(matching: .any)["study.topic.\(id)"]
+            XCTAssertTrue(card.waitForExistence(timeout: 5))
+            XCTAssertEqual(card.frame.width, expected.width, accuracy: 1)
+            XCTAssertEqual(card.frame.height, expected.height, accuracy: 1)
+        }
+        capture("equal-cards-accessibility", in: app)
     }
 
     @MainActor
@@ -584,7 +652,7 @@ final class StudyFlowTests: XCTestCase {
         let start = app.buttons["Başla"]
         XCTAssertTrue(start.waitForExistence(timeout: 8))
         let startY = start.frame.midY
-        let topic = app.staticTexts["Hayvanlar"]
+        let topic = app.buttons["study.topic.1"]
         let topicY = topic.frame.minY
         XCTAssertEqual(topic.frame.midY, app.scrollViews.firstMatch.frame.midY, accuracy: 55)
         _ = try await fixture("disconnect", method: "POST")
@@ -626,8 +694,8 @@ final class StudyFlowTests: XCTestCase {
         app.terminate()
         app.launch()
         XCTAssertTrue(app.buttons["Sonuçları gör"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Hayvanlar"].exists)
-        XCTAssertFalse(app.staticTexts["Renkler"].exists)
+        XCTAssertTrue(app.buttons["study.topic.1"].exists)
+        XCTAssertFalse(app.buttons["study.topic.2"].exists)
         XCTAssertFalse(app.buttons["study.results.Review"].exists)
         tap("Sonuçları gör", in: app)
         assertSimpleCompletion(in: app)

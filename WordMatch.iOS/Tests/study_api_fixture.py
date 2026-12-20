@@ -13,6 +13,9 @@ TOPIC = {
     "recognitionWordCount": 0, "wordCount": 2, "isCompleted": False,
 }
 NEXT_TOPIC = {**TOPIC, "id": 2, "topic": "Colors"}
+THIRD_TOPIC = {**TOPIC, "id": 3, "topic": "ArtsAndEntertainment"}
+COMPLETED_TOPIC = {**TOPIC, "id": 4, "topic": "EmotionsAndPersonality", "introducedWordCount": 2,
+                   "recognitionWordCount": 2, "isCompleted": True}
 AUTH_COOKIE = "WordMatch.Auth.Development=fixture"
 LONG_PROMPT = "Bir şeyi olabildiğince açık ve anlaşılır bir biçimde ifade etmek"
 
@@ -40,7 +43,7 @@ class StudyFixture:
         self.last_receipt = None
         self.reports = {}
         self.foreign = scenario == "takeover"
-        self.next_work = "Topic"
+        self.next_work = "Review" if scenario == "card-layout" else "Topic"
         self.start("Topic" if self.foreign else None)
 
     def start(self, mode):
@@ -81,11 +84,16 @@ class StudyFixture:
                 action["pendingResults"] = {"topic": self.topic if self.mode == "Topic" else None}
         elif self.next_work == "Topic":
             action = {"kind": "StartTopic", "sessionId": None, "topic": TOPIC}
+        topics = [TOPIC]
+        if self.scenario in ("topics", "card-layout"):
+            topics += [NEXT_TOPIC, THIRD_TOPIC]
+        if self.scenario == "card-layout":
+            topics.append(COMPLETED_TOPIC)
         return {
             "curriculumTopic": TOPIC if self.next_work == "Topic" else None,
             "curriculumCompleted": self.next_work != "Topic",
             "reviewQuestionCount": int(self.next_work == "Review"),
-            "nextAction": action, "levels": [{"level": "A1", "topics": [TOPIC, NEXT_TOPIC] if self.scenario == "topics" else [TOPIC]}],
+            "nextAction": action, "levels": [{"level": "A1", "topics": topics}],
         }
 
     def question(self, index=None):
@@ -281,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == root and body.get("mode") == "Topic" and fixture.scenario == "topics":
             if fixture.mode and not body.get("replaceActiveSession"):
                 return self.reply(409)
-            fixture.topic = NEXT_TOPIC if body["curriculumTopicId"] == NEXT_TOPIC["id"] else TOPIC
+            fixture.topic = next(topic for topic in (TOPIC, NEXT_TOPIC, THIRD_TOPIC) if topic["id"] == body["curriculumTopicId"])
             fixture.start("Topic")
             self.reply(201, fixture.snapshot())
         elif path == root and body.get("mode") == "Review" and not fixture.mode and fixture.next_work == "Review":

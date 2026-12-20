@@ -94,25 +94,10 @@ extension View {
             .overlay { shape.strokeBorder(border ?? MatchTheme.line, lineWidth: border == nil ? 1 : 2) }
     }
 
-    func studyCard(stacked: Bool = false) -> some View {
-        let corner: CGFloat = stacked ? 32 : 24
-        return foregroundStyle(MatchTheme.ink)
-            .surface(corner: corner)
-            .background {
-                if stacked {
-                    let shape = RoundedRectangle(cornerRadius: corner)
-                    shape.fill(MatchTheme.line)
-                        .padding(.horizontal, 13)
-                        .offset(y: -10)
-                        .background {
-                            shape.fill(MatchTheme.line.opacity(0.55))
-                                .padding(.horizontal, 26)
-                                .offset(y: -19)
-                        }
-                }
-            }
+    func studyCard() -> some View {
+        foregroundStyle(MatchTheme.ink)
+            .surface(corner: 24)
             .shadow(color: .black.opacity(0.06), radius: 14, y: 7)
-            .padding(.top, stacked ? 19 : 0)
     }
 
     func actionArea() -> some View {
@@ -186,18 +171,36 @@ struct MatchProgress: View {
 }
 
 struct TopicProgress: View {
-    let topic: StudyTopic
+    let topic: StudyTopic?
+    let reviewCount: Int
+    let detailLines: Int
+
+    private var detail: String {
+        if let topic {
+            return "\(topic.introducedWordCount) / \(topic.wordCount) kelime"
+        }
+        return reviewCount > 0 ? "\(reviewCount) soru" : " "
+    }
 
     var body: some View {
         VStack(spacing: 10) {
-            MatchProgress(count: topic.introducedWordCount, total: topic.wordCount)
-            Text("\(topic.introducedWordCount) / \(topic.wordCount) kelime")
-                .font(.subheadline.monospacedDigit().weight(.medium))
-                .foregroundStyle(MatchTheme.muted)
+            MatchProgress(count: topic?.introducedWordCount ?? 0, total: topic?.wordCount ?? 0)
+                .opacity(topic == nil ? 0 : 1)
+            HStack(spacing: 6) {
+                Text(detail)
+                    .lineLimit(detailLines, reservesSpace: true)
+                if topic?.isCompleted == true {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(MatchTheme.success)
+                        .accessibilityHidden(true)
+                }
+            }
+            .font(.subheadline.monospacedDigit().weight(.medium))
+            .foregroundStyle(MatchTheme.muted)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Konu ilerlemesi")
-        .accessibilityValue("\(topic.introducedWordCount) / \(topic.wordCount) kelime")
+        .accessibilityLabel(topic == nil ? "Pekiştirme" : "Konu ilerlemesi")
+        .accessibilityValue(topic?.isCompleted == true ? "\(detail), Tamamlandı" : detail)
     }
 }
 
