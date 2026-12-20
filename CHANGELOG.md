@@ -33,6 +33,17 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.5.1](https://github.com/pitonmert/word-match/releases/tag/v0.5.1) - 2026-12-20
+
+### Changed
+
+- Reduce automatic advance after a correct answer from 800 ms to 300 ms on web and iPhone.
+- Simplify topic cards by removing redundant status headings on iPhone.
+
+### Fixed
+
+- Center the current topic when opening or restoring the iPhone home screen.
+
 ## [v0.5.0](https://github.com/pitonmert/word-match/releases/tag/v0.5.0) - 2026-12-20
 
 ### Changed
