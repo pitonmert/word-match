@@ -72,11 +72,11 @@ içerik, tekrar ve soru türü dengesi Study domain'i içinde kalır.
 ```text
 Ana ekran (/)
  └─ Devam et → varsa etkin oturumu sürdür, yoksa sıradaki uygun konuyu başlat
-     │                                                └─ sıradaki öğrenme grubu: seçmeli tur, sonra yazılı tur
+     │                                                └─ en fazla 5 kelime: seçmeli, yazılı, ardından en fazla 5 zamanı gelen tekrar sorusu
      ├─ Konu değiştir → Level/Topic seçim yüzeyi → etkin çalışma varsa açık onay
-     └─ Pekiştir → isteğe bağlı, en fazla 10 soruluk konular arası oturum
+     └─ Yeni konu yoksa → en fazla 10 zamanı gelen konular arası tekrar sorusu
 
-Soru ekranında: "Şimdi yazamam" → oturum sonuçlanır; yeni oturum planı o beceriyi geçici olarak içermez
+Soru ekranında: yanlış veya gösterilen cevaplar oturum sonunda doğru cevaplanana kadar tekrar sorulur.
 
 Navbar → Kelimeler (/words) → Salt okunur katalog
 ```
@@ -93,10 +93,10 @@ Kullanıcı:
   Bu ayrı bir mod yaratmaz; ancak başka bir çalışma etkinse önce açıkça onaylar.
 - Çoktan seçmeli veya yazılı soruyu cevaplar ya da “bilmiyorum” sonucunu seçer.
   Her soruda kelimenin yeni mi tekrar mı olduğunu görür.
-- Uygun olmayan yazma sorularını 10 dakika erteler; bu bir cevap değildir ve
-  mastery'yi etkilemez.
-- Konunun tüm kelimelerinde iki yazılı yönü de yanıtlandığında konu tamamlandı bilgisini görür ve
-  isterse ayrı bir tekrar oturumu başlatır.
+- Oturumu kapatıp kaldığı yerden devam edebilir.
+- Yeni kelimenin iki yazılı yönü de doğru cevaplandığında konu ilerlemesi artar.
+  Mevcut hesapların tamamlanmış ilerlemesi korunur. Zamanı gelen pekiştirme
+  soruları otomatik olarak sıradaki oturuma eklenir.
 - Kelime kataloğunu salt okunur görüntüler. Üst çubuktaki Word Match markası
   kullanıcıyı ana sayfaya döndürür.
 
@@ -131,7 +131,7 @@ Kullanıcı:
 | `StudySessionMode`           | `Topic` konu oturumu veya `Review` tekrar oturumu.                                      |
 | Beceri ertelemesi            | Bir soru türünün 10 dakika boyunca planlanmaması; cevap veya sonuç değildir.            |
 | `LearningGroupSortOrder`     | Konu içindeki açık, pedagojik öğrenme grubunun sırası.                                  |
-| `StudySession`               | Bir konu grubunu veya en fazla 10 soruluk pekiştirmeyi taşıyan sonlu oturum.            |
+| `StudySession`               | En fazla 5 kelime ve 5 pekiştirme sorusu veya en fazla 10 pekiştirme sorusu taşıyan oturum.            |
 | `StudySessionQuestion`       | Bir oturumdaki tek soru plan öğesi ve cevap snapshot'ı.                                 |
 | `UserWordMastery`            | `UserId + WordId + VocabularyMasteryDimension` için aşama, sayaçlar ve sonraki tekrar.  |
 | `UserWordIntroduction`       | `UserId + WordId` için ilk karşılaşma zamanı; akıştan bağımsız ve tek kayıttır.         |
@@ -229,7 +229,7 @@ proxy eder. API'nin bugün zorunlu bir harici TTS veya STT bağımlılığı yok
 | `WordMatch.API/Program.cs`   | DI, middleware, config kontrolleri, endpoint eşleme ve health endpoint'i |
 | `ApplicationDbContext.cs`    | EF Core modelinin giriş noktası                                          |
 | `StudyService.cs`            | Study oturumu, cevap transaction'ı, mastery ve konu ilerlemesi           |
-| `StudyPlanner.cs`            | Due, yeni ve zayıf öğelerden 10 benzersiz soru seçimi                    |
+| `StudyPlanner.cs`            | Yeni kelimeler ve zamanı gelen pekiştirme sorularının planlanması                    |
 | `QuestionFactory.cs`         | Snapshot, normalize cevap karşılaştırması ve seçenek üretimi             |
 | `StudyQuestionFactory.cs`    | Mastery boyutundan Study sorusuna dönüşüm                                |
 | `WordMatch.Web/src/main.tsx` | İstemci provider'ları, auth gate ve route'lar                            |
@@ -353,8 +353,14 @@ durum değiştiren auth uçları antiforgery filter'a tabidir.
 `StudyService` kullanıcı başına tek aktif Study oturumunu, server-authoritative
 cevap değerlendirmesini, `UserWordMastery` güncellemesini ve curriculum
 ilerlemesini sahiplenir. `StudyPlanner` konu oturumunda ilk eksik öğrenme
-grubunun iki yazılı turunu, pekiştirmede ise yalnız due mastery kayıtlarını
-planlar. `StudyQuestionFactory` soru üretimini
+grubundan en fazla beş eksik kelimenin iki yazılı turunu planlar ve en fazla
+beş zamanı gelen pekiştirme sorusunu ekler. Konu kalmadığında en fazla on
+pekiştirme sorusu planlar. Yeni algoritma mevcut retry desteğini
+(`endOfSessionRetry=1`) kullanır. İlk deneme doğru olduğunda mastery kaydı
+oluşur; hata veya gösterilen cevap sonrası doğru tekrar, ilk denemenin
+sonucunu koruyarak mastery kaydını oluşturur. Önceden kaydedilmiş mastery
+satırları korunur. Eski retry desteği olmayan oturumlar önceki kurallarıyla
+tamamlanabilir. `StudyQuestionFactory` soru üretimini
 `Features/Words/Questions` altındaki ortak `QuestionFactory` üzerinden yapar;
 normalizasyon, kabul edilen cevaplar ve seçenek üretimi orada tanımlıdır.
 
@@ -431,7 +437,8 @@ CurriculumTopic 1 ── * CurriculumTopicWord * ── 1 Word
 Bir soru satırının primary key'i `StudySessionId + Position`dır.
 Kullanıcı başına yalnız bir `Active` oturum vardır; unique partial index bu
 kuralı eşzamanlı başlatmada da korur. Study sorusunda
-aynı `WordId` bir oturumda yalnız bir kez bulunur. Mastery kimliği
+aynı `WordId` farklı soru yönlerinde veya hata sonrası tekrar turunda bulunabilir.
+Mastery kimliği
 `UserId + WordId + VocabularyMasteryDimension`dır.
 
 ## 9.3 Veri Sahipliği ve Snapshot
@@ -1226,6 +1233,7 @@ Yeni session güncel kelimeyi kullanır. Eski session/sonuç
 
 ## 24.3 Oturum Ortasında Beceri Ertelenir
 
+Bu senaryo yalnız retry desteği olmayan eski oturumlarda geçerlidir.
 Sunucu cevaplanmamış soruları siler ve oturumu sonuçlandırır. Cevaplanmış
 snapshot'lar, mastery sayaçları ve `NextReviewAtUtc` değişmez; erteleme hiçbir
 sonuç yazmaz. Erteleme 10 dakika boyunca yalnız kullanıcının sonraki oturum

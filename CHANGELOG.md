@@ -33,6 +33,16 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.5.0](https://github.com/pitonmert/word-match/releases/tag/v0.5.0) - 2026-12-20
+
+### Changed
+
+- Combine up to five new or incomplete words and five due review questions in a single study session.
+- Require a correct answer in both written directions for newly learned words while preserving existing progress.
+- Keep the initial outcome for spaced review scheduling when an incorrect answer is repaired during a session.
+- Automatically start a review session when no new topic is available.
+- Simplify the iPhone home screen with equal-sized, tappable topic cards, swipe navigation and a topic picker.
+
 ## [v0.4.0](https://github.com/pitonmert/word-match/releases/tag/v0.4.0) - 2026-12-19
 
 ### Added
