@@ -81,7 +81,8 @@ public sealed record StudySummaryResponse(
     bool TopicCompleted,
     int ReviewQuestionCount,
     bool CanContinue,
-    IReadOnlyList<StudyResultItemResponse> Results
+    IReadOnlyList<StudyResultItemResponse> Results,
+    bool CanContinueTopic
 );
 
 public sealed record StudySessionResponse(

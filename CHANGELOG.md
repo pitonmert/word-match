@@ -33,6 +33,19 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.5.2](https://github.com/pitonmert/word-match/releases/tag/v0.5.2) - 2026-12-20
+
+### Added
+
+- Register a Word Match account on iPhone.
+- Start a dedicated review session from the home screen or after completing a topic session.
+
+### Changed
+
+- Complete new-word questions and their retries before offering a separate spaced review session on web and iPhone.
+- Distinguish learning, review, and retry stages with consistent labels and progress colors.
+- Remove numeric question progress text while retaining visual and accessible progress indicators.
+
 ## [v0.5.1](https://github.com/pitonmert/word-match/releases/tag/v0.5.1) - 2026-12-20
 
 ### Changed

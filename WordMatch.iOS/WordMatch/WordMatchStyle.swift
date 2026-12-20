@@ -9,6 +9,7 @@ enum MatchTheme {
 
     static let accent = adaptive(0x097052, 0x58D6A7)
     static let onAccent = adaptive(0xFFFFFF, 0x101012)
+    static let reinforcement = adaptive(0x245C9E, 0x83B8FF)
     static let success = adaptive(0x2F6B28, 0x93D780)
     static let warning = adaptive(0x925000, 0xFFB765)
     static let error = adaptive(0xB32D3E, 0xFF8794)
@@ -151,6 +152,7 @@ struct CenteredContent: Layout {
 struct MatchProgress: View {
     let count: Int
     let total: Int
+    var tint: Color = MatchTheme.accent
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -160,7 +162,7 @@ struct MatchProgress: View {
                 .fill(MatchTheme.line)
                 .overlay(alignment: .leading) {
                     Capsule()
-                        .fill(MatchTheme.accent)
+                        .fill(tint)
                         .frame(width: proxy.size.width * fraction)
                 }
         }
@@ -179,7 +181,7 @@ struct TopicProgress: View {
         if let topic {
             return "\(topic.introducedWordCount) / \(topic.wordCount) kelime"
         }
-        return reviewCount > 0 ? "\(reviewCount) soru" : " "
+        return reviewCount > 0 ? "Daha önce çalıştığın kelimeleri hatırla." : " "
     }
 
     var body: some View {

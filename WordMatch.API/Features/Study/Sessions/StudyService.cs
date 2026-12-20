@@ -28,6 +28,14 @@ public sealed class StudyService(
     private bool WantsEndOfSessionRetry =>
         httpContextAccessor.HttpContext?.Request.Query["endOfSessionRetry"].ToString() == "1";
 
+    private bool WantsSeparateReview =>
+        WantsEndOfSessionRetry
+        && httpContextAccessor.HttpContext?.Request.Query["separateReview"].ToString() == "1";
+
+    private bool WantsReviewContinuation =>
+        WantsSeparateReview
+        && httpContextAccessor.HttpContext?.Request.Query["nextMode"].ToString() == "Review";
+
     private string GetCurrentDeviceId() =>
         httpContextAccessor.HttpContext is { } context
             ? devices.GetOrCreateDeviceId(context)
@@ -392,9 +400,10 @@ public sealed class StudyService(
             sourceSession.Mode == StudySessionMode.Topic
                 ? sourceSession.CurriculumTopicId
                 : sourceSession.ReturnToCurriculumTopicId;
-        if (WantsEndOfSessionRetry)
+        if (WantsEndOfSessionRetry && !WantsReviewContinuation)
             return await StartTopicContinuationAsync(
-                userId, returnTopicId, null, cancellationToken, deviceId, sourceSession
+                userId, returnTopicId, null, cancellationToken, deviceId, sourceSession,
+                allowReviewFallback: !WantsSeparateReview
             );
 
         var topics = await LoadCurriculumTopicsAsync(cancellationToken);
@@ -436,6 +445,9 @@ public sealed class StudyService(
             return await SaveNewSessionAsync(userId, deviceId, reviewSession, cancellationToken);
         }
 
+        if (WantsReviewContinuation)
+            throw new StudyConflictException("Şu an pekiştirilecek soru yok.");
+
         return await StartTopicContinuationAsync(
             userId,
             returnTopicId,
@@ -452,7 +464,8 @@ public sealed class StudyService(
         StudySession? sessionToAbandon,
         CancellationToken cancellationToken,
         string deviceId,
-        StudySession? continuationReservation = null
+        StudySession? continuationReservation = null,
+        bool allowReviewFallback = true
     )
     {
         var topics = await LoadCurriculumTopicsAsync(cancellationToken);
@@ -475,6 +488,8 @@ public sealed class StudyService(
                         pausedDimensions
                     )
                     : ResolveNextPlannableTopic(topics, answeredDimensions, pausedDimensions);
+        if (targetTopic is null && !allowReviewFallback)
+            throw new StudyConflictException("Şu an çalışılabilecek konu yok.");
         var mode = targetTopic is null ? StudySessionMode.Review : StudySessionMode.Topic;
         var plan = await CreatePlanAsync(
             userId,
@@ -1002,7 +1017,7 @@ public sealed class StudyService(
                 excludedQuestions,
                 WantsEndOfSessionRetry ? StudyPlanner.TopicSessionWordLimit : int.MaxValue
             );
-            if (WantsEndOfSessionRetry && plan.Count > 0)
+            if (WantsEndOfSessionRetry && !WantsSeparateReview && plan.Count > 0)
             {
                 var learningWordIds = plan.Select(item => item.Word.Id).ToHashSet();
                 var review = await LoadReviewPlanAsync(
@@ -1513,6 +1528,7 @@ public sealed class StudyService(
             : ToTopicResponse(session.CurriculumTopic, completedWordIds, recognitionWordIds);
         var reviewQuestionCount = 0;
         var canContinue = false;
+        var canContinueTopic = false;
         if (session.Status == StudySessionStatus.Completed)
         {
             var topics = await LoadCurriculumTopicsAsync(cancellationToken);
@@ -1531,14 +1547,14 @@ public sealed class StudyService(
             var returnTopic = returnTopicId is null
                 ? null
                 : topics.SingleOrDefault(item => item.Id == returnTopicId);
-            canContinue =
-                reviewQuestionCount > 0
-                || (
+            canContinueTopic =
+                (
                     returnTopic is not null
                     && IsTopicPlannable(returnTopic, answeredDimensions, pausedDimensions)
                 )
                 || FindCurrentPlannableTopic(topics, answeredDimensions, pausedDimensions)
                     is not null;
+            canContinue = reviewQuestionCount > 0 || canContinueTopic;
         }
 
         return new StudySessionResponse(
@@ -1577,7 +1593,8 @@ public sealed class StudyService(
                         item.Outcome!.Value,
                         item.IsIntroduction
                     ))
-                    .ToList()
+                    .ToList(),
+                canContinueTopic
             ),
             includeRevision || includePackage ? Revision(session) : null,
             includePackage

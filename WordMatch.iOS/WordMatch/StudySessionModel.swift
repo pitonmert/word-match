@@ -136,9 +136,10 @@ final class StudySessionModel {
         }
     }
 
-    func continueStudy() {
-        guard !hasPendingAnswers, isShowingResults, session.summary.canContinue else { return }
-        mutate { [self] in try apply(await client.continueStudy(after: session.id)) }
+    func continueStudy(review: Bool = false) {
+        guard !hasPendingAnswers, isShowingResults,
+              review ? session.summary.canReview : session.summary.canStartTopic else { return }
+        mutate { [self] in try apply(await client.continueStudy(after: session.id, review: review)) }
     }
 
     func returnHome() {

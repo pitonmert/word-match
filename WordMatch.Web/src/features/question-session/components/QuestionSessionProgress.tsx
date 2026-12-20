@@ -4,10 +4,12 @@ import { cn } from "@/lib/utils";
 export function QuestionSessionProgress({
   answeredCount,
   className,
+  fillClassName,
   totalCount,
 }: {
   answeredCount: number;
   className?: string;
+  fillClassName?: string;
   totalCount: number;
 }) {
   const hasTotal = totalCount > 0;
@@ -21,6 +23,7 @@ export function QuestionSessionProgress({
       className={cn(
         "h-1.5 w-full overflow-hidden rounded-full bg-disabled",
         className,
+        fillClassName,
       )}
     >
       {hasTotal ? (
@@ -30,7 +33,10 @@ export function QuestionSessionProgress({
           aria-valuemin={0}
           aria-valuenow={progressValue}
           aria-valuetext={`${totalCount} sorudan ${progressValue} tanesi cevaplandı.`}
-          className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
+          className={cn(
+            "h-full rounded-full transition-[width] duration-300 ease-out",
+            fillClassName ?? "bg-primary",
+          )}
           role="progressbar"
           style={{ width: `${progressPercentage}%` }}
         />

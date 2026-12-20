@@ -180,9 +180,9 @@ describe("StudySessionPage", () => {
     renderSession({ ...activeSession, firstRoundQuestionCount: 1 });
     await user.click(screen.getByRole("button", { name: "köpek" }));
     await user.click(
-      await screen.findByRole("button", { name: "Tekrara geç" }),
+      await screen.findByRole("button", { name: "Tekrar dene" }),
     );
-    expect(screen.getByText("Tekrar · 1 soru kaldı")).toBeInTheDocument();
+    expect(screen.getByText("Yeniden dene")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "köpek" }));
     await user.click(
       await screen.findByRole("button", { name: "Sonuçları gör" }),
@@ -512,8 +512,8 @@ describe("StudySessionPage", () => {
     expect(
       screen.getByRole("button", { name: "Ana sayfaya dön" }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Devam et" }));
-    expect(continueAfterStudySession).toHaveBeenCalledWith(sessionId);
+    await user.click(screen.getByRole("button", { name: "Pekiştir" }));
+    expect(continueAfterStudySession).toHaveBeenCalledWith(sessionId, "Review");
   });
 
   it("releases the completed session before returning home", async () => {
@@ -525,6 +525,24 @@ describe("StudySessionPage", () => {
 
     expect(abandonStudySession).toHaveBeenCalledWith(sessionId);
     expect(reloadAt).toHaveBeenCalledWith("/");
+  });
+
+  it("offers only reinforcement when no new topic remains", () => {
+    renderSession({
+      ...completedSession,
+      summary: {
+        ...completedSession.summary,
+        reviewQuestionCount: 3,
+        canContinue: true,
+        canContinueTopic: false,
+      },
+    });
+    expect(
+      screen.getByRole("button", { name: "Pekiştir" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Devam et" }),
+    ).not.toBeInTheDocument();
   });
 
   it("does not offer continuation when the curriculum has no remaining work", () => {
@@ -1397,7 +1415,7 @@ describe("StudySessionPage", () => {
         ?.querySelector('[data-slot="card-header"]'),
     ).toBeNull();
     expect(
-      screen.getByLabelText("2 sorudan 1 tanesi cevaplandı"),
+      screen.getByRole("progressbar", { name: "Çalışma ilerlemesi" }),
     ).toBeInTheDocument();
     expect(screen.getByText("cat")).toBeInTheDocument();
     await user.click(

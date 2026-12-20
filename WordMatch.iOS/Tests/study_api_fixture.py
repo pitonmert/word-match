@@ -4,7 +4,7 @@ import json
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import time
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 USER = {"userId": "fixture", "email": "fixture@example.test", "username": "fixture"}
@@ -47,7 +47,7 @@ class StudyFixture:
         self.last_receipt = None
         self.reports = {}
         self.foreign = scenario == "takeover"
-        self.next_work = "Review" if scenario == "card-layout" else "Topic"
+        self.next_work = "Review" if scenario in ("card-layout", "review-retry") else "Topic"
         self.start("Topic" if self.foreign else None)
 
     def start(self, mode):
@@ -63,7 +63,7 @@ class StudyFixture:
             self.questions = [("kedi", CAT_FEEDBACK, []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
         elif self.scenario == "written-alternatives":
             self.questions = [("kedi", CAT_FEEDBACK, []), ("ev kedisi", CAT_FEEDBACK, []), CHOICE]
-        elif self.scenario in ("restore", "offline-results", "late-topic"):
+        elif self.scenario in ("restore", "offline-results", "late-topic", "separate"):
             self.questions = [CHOICE]
         elif self.scenario == "visual":
             self.questions = [CHOICE] * 8
@@ -102,7 +102,7 @@ class StudyFixture:
         return {
             "curriculumTopic": (self.topic if self.scenario == "late-topic" else TOPIC) if self.next_work == "Topic" else None,
             "curriculumCompleted": self.next_work != "Topic",
-            "reviewQuestionCount": int(self.next_work == "Review"),
+            "reviewQuestionCount": int(self.next_work == "Review" or (self.scenario == "separate" and self.mode != "Review")),
             "nextAction": action, "levels": [{"level": "A1", "topics": topics}],
         }
 
@@ -127,14 +127,15 @@ class StudyFixture:
             "topic": self.topic if self.mode == "Topic" else None,
             "progress": {"answeredCount": len(self.results), "totalCount": len(self.questions), **counts},
             "question": None if self.completed else self.question()[0],
-            "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results", "queued")
+            "summary": {"canContinue": self.completed and self.scenario in ("study", "takeover", "offline-results", "queued", "separate")
                         and self.mode == "Topic", "results": self.results, "introducedWordCount": 0,
                         "strengthenedWordCount": 0, "nextReviewAtUtc": None, "topicCompleted": False,
-                        "reviewQuestionCount": 0},
+                        "reviewQuestionCount": int(self.completed and self.scenario in ("study", "separate") and self.mode == "Topic"),
+                        "canContinueTopic": self.completed and self.scenario in ("takeover", "offline-results", "queued", "separate") and self.mode == "Topic"},
         }
-        if self.scenario in ("end-retry", "end-retry-correct", "mixed"):
+        if self.scenario in ("end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             session["firstRoundQuestionCount"] = self.first_round_count
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives", "mixed"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives", "mixed", "review-retry", "separate"):
             session["revision"] = str(len(self.results))
             session["questionPackage"] = []
             for index in range(len(self.results), len(self.questions)):
@@ -148,7 +149,7 @@ class StudyFixture:
         return session
 
     def answer(self, payload):
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             if self.answers_offline:
                 return 503, {}
             if self.last_receipt and payload == self.last_receipt[0]:
@@ -171,7 +172,7 @@ class StudyFixture:
         outcome = "Review" if selected is None else "Correct" if matches else "Wrong"
         self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
                              "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": question["isIntroduction"]})
-        if self.scenario in ("end-retry", "end-retry-correct", "mixed") and outcome != "Correct":
+        if self.scenario in ("end-retry", "end-retry-correct", "mixed", "review-retry", "separate") and outcome != "Correct":
             self.questions.append(self.questions[question["position"]])
             self.word_ids.append(question["wordId"])
             self.introductions.append(question["isIntroduction"])
@@ -181,7 +182,7 @@ class StudyFixture:
         receipt = {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
                    "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
                    "isComplete": self.completed, "session": self.snapshot()}
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed"):
+        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             if self.scenario == "queued":
                 receipt["session"].pop("questionPackage")
             self.last_receipt = (payload, receipt)
@@ -315,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
             fixture.topic = next(topic for topic in (TOPIC, NEXT_TOPIC, THIRD_TOPIC) if topic["id"] == body["curriculumTopicId"])
             fixture.start("Topic")
             self.reply(201, fixture.snapshot())
-        elif path == root and body.get("mode") == "Review" and not fixture.mode and fixture.next_work == "Review":
+        elif path == root and body.get("mode") == "Review" and not fixture.mode and (fixture.next_work == "Review" or fixture.scenario == "separate"):
             fixture.start("Review")
             fixture.next_work = None
             self.reply(201, fixture.snapshot())
@@ -336,7 +337,8 @@ class Handler(BaseHTTPRequestHandler):
             fixture.completed = True
             self.reply(200, fixture.snapshot())
         elif path == f"{current}/continue" and fixture.mode and fixture.completed:
-            fixture.start("Review")
+            mode = parse_qs(urlsplit(self.path).query).get("nextMode", ["Review"])[0] if fixture.scenario == "separate" else "Review"
+            fixture.start(mode)
             fixture.next_work = None
             if fixture.scenario == "study":
                 self.reply(503)

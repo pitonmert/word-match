@@ -85,6 +85,7 @@ const studySummarySchema = z.object({
   topicCompleted: z.boolean(),
   reviewQuestionCount: z.number().int().nonnegative(),
   canContinue: z.boolean(),
+  canContinueTopic: z.boolean().optional(),
   results: z.array(studyResultSchema),
 });
 export type StudySummary = z.infer<typeof studySummarySchema>;
@@ -115,9 +116,13 @@ export type StudyAnswer = z.infer<typeof studyAnswerSchema>;
 export const studyOverviewQueryKey = ["study", "overview"] as const;
 
 export function fetchStudyOverview(signal?: AbortSignal) {
-  return apiRequest("/api/study?endOfSessionRetry=1", studyOverviewSchema, {
-    signal,
-  });
+  return apiRequest(
+    "/api/study?endOfSessionRetry=1&separateReview=1",
+    studyOverviewSchema,
+    {
+      signal,
+    },
+  );
 }
 
 /**
@@ -134,7 +139,7 @@ export function startStudySession({
   replaceActiveSession?: boolean;
 }) {
   return apiRequest(
-    "/api/study-sessions?endOfSessionRetry=1",
+    "/api/study-sessions?endOfSessionRetry=1&separateReview=1",
     studySessionSchema,
     {
       method: "POST",
@@ -145,7 +150,7 @@ export function startStudySession({
 
 export function continueStudySession() {
   return apiRequest(
-    "/api/study-sessions/continue?endOfSessionRetry=1",
+    "/api/study-sessions/continue?endOfSessionRetry=1&separateReview=1",
     studySessionSchema,
     {
       method: "POST",
@@ -156,7 +161,7 @@ export function continueStudySession() {
 /** Transfers the currently open Study work to this browser. */
 export function takeOverStudySession() {
   return apiRequest(
-    "/api/study-sessions/takeover?endOfSessionRetry=1",
+    "/api/study-sessions/takeover?endOfSessionRetry=1&separateReview=1",
     studySessionSchema,
     {
       method: "POST",
@@ -164,9 +169,12 @@ export function takeOverStudySession() {
   );
 }
 
-export function continueAfterStudySession(sessionId: string) {
+export function continueAfterStudySession(
+  sessionId: string,
+  mode: StudySessionMode = "Topic",
+) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1`,
+    `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1&separateReview=1&nextMode=${mode}`,
     studySessionSchema,
     { method: "POST" },
   );
@@ -174,7 +182,7 @@ export function continueAfterStudySession(sessionId: string) {
 
 export function fetchStudySession(sessionId: string, signal?: AbortSignal) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}?endOfSessionRetry=1`,
+    `/api/study-sessions/${sessionId}?endOfSessionRetry=1&separateReview=1`,
     studySessionSchema,
     {
       signal,
@@ -190,7 +198,7 @@ export function answerStudyQuestion(
   writtenAnswer: string | null,
 ) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1`,
+    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1&separateReview=1`,
     studyAnswerSchema,
     {
       method: "POST",

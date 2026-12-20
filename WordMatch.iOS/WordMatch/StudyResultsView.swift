@@ -15,7 +15,7 @@ struct StudyResultsView: View {
             Text("Oturum tamamlandı")
                 .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
-            Text(session.mode == .review ? "Pekiştirme çalışması" : session.title)
+            Text(session.title)
                 .foregroundStyle(MatchTheme.muted)
         }
         .multilineTextAlignment(.center)

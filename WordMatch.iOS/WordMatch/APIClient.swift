@@ -62,6 +62,7 @@ final class APIClient {
     func studyOverview() async throws -> StudyOverview {
         let request = URLRequest(url: baseURL.appending(path: "api/study").appending(queryItems: [
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
+            URLQueryItem(name: "separateReview", value: "1"),
         ]))
         return try decode(StudyOverview.self, from: await send(request))
     }
@@ -124,8 +125,9 @@ final class APIClient {
         _ = try await mutate(url, body: encoder.encode(report))
     }
 
-    func continueStudy(after sessionID: UUID) async throws -> StudySession {
+    func continueStudy(after sessionID: UUID, review: Bool = false) async throws -> StudySession {
         let url = questionPackageURL(studySessionURL(sessionID).appending(path: "continue"))
+            .appending(queryItems: [URLQueryItem(name: "nextMode", value: review ? "Review" : "Topic")])
         return try decode(StudySession.self, from: await mutate(url))
     }
 
@@ -213,6 +215,7 @@ final class APIClient {
         url.appending(queryItems: [
             URLQueryItem(name: "questionPackage", value: "1"),
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
+            URLQueryItem(name: "separateReview", value: "1"),
         ])
     }
 

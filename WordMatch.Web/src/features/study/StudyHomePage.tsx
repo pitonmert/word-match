@@ -106,6 +106,9 @@ export default function StudyHomePage() {
   const actionTopic = selectedTopic ?? homeTopic;
   const canStartReview =
     reviewOnly && (selectedTopic === null || selectedTopic.isCompleted);
+  const offersReview =
+    reviewQuestionCount > 0 &&
+    (nextAction === null || nextAction.kind === "StartTopic");
   const isResuming =
     resume !== null && (!selectedTopic || selectedTopic.id === homeTopic?.id);
   const actionTopicIndex = actionTopic
@@ -141,7 +144,11 @@ export default function StudyHomePage() {
       resumeSession.mutate(resume.sessionId);
       return;
     }
-    if (selectedTopic === null || canStartReview) {
+    if (canStartReview) {
+      startSession.mutate({ mode: "Review" });
+      return;
+    }
+    if (selectedTopic === null) {
       continueSession.mutate();
       return;
     }
@@ -196,6 +203,11 @@ export default function StudyHomePage() {
                       ? "Pekiştirme"
                       : "Tüm konuları tamamladın"}
                   </h1>
+                  {canStartReview ? (
+                    <p className="type-body text-muted-foreground">
+                      Daha önce çalıştığın kelimeleri hatırla.
+                    </p>
+                  ) : null}
                   <Button
                     className="rounded-full border-border bg-transparent text-muted-foreground hover:border-primary/50 hover:bg-primary-50 hover:text-foreground active:bg-primary-100"
                     size="sm"
@@ -244,11 +256,26 @@ export default function StudyHomePage() {
                       ? "Sonuçları gör"
                       : "Devam et"
                     : canStartReview
-                      ? "Tekrarı başlat"
+                      ? "Pekiştir"
                       : "Başla"}
               </Button>
             ) : null}
           </div>
+          {offersReview && !canStartReview && !isUnavailable ? (
+            <Card className="grid gap-3 border-border bg-card px-5 py-6 text-center shadow-surface">
+              <h2 className="type-page-title">Pekiştirme</h2>
+              <p className="type-body text-muted-foreground">
+                Daha önce çalıştığın kelimeleri hatırla.
+              </p>
+              <Button
+                disabled={isPending}
+                type="button"
+                onClick={() => startSession.mutate({ mode: "Review" })}
+              >
+                Pekiştir
+              </Button>
+            </Card>
+          ) : null}
         </>
 
         <Dialog open={isTopicPickerOpen} onOpenChange={setTopicPickerOpen}>

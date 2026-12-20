@@ -11,6 +11,8 @@ import { cn } from "@/lib/utils";
 
 type QuestionSessionStatsProps = {
   correctCount: number;
+  hideProgressCount?: boolean;
+  progressFillClassName?: string;
   correctScoreLabel?: string;
   isResultSelectionDisabled: boolean;
   reviewCount: number;
@@ -24,6 +26,8 @@ type QuestionSessionStatsProps = {
 
 export function QuestionSessionStats({
   correctCount,
+  hideProgressCount = false,
+  progressFillClassName,
   correctScoreLabel = "Doğru cevaplar",
   isResultSelectionDisabled,
   reviewCount,
@@ -37,16 +41,26 @@ export function QuestionSessionStats({
   const answeredCount = correctCount + reviewCount + wrongCount;
 
   return (
-    <div className="grid size-full grid-rows-[1rem_0.25rem_1rem] gap-2 px-6 py-3.5">
-      <span
-        aria-label={`${totalCount} sorudan ${answeredCount} tanesi cevaplandı`}
-        className="type-label text-center text-muted-foreground tabular-nums"
-      >
-        {answeredCount} / {totalCount || "—"}
-      </span>
+    <div
+      className={cn(
+        "grid size-full gap-2 px-6 py-3.5",
+        hideProgressCount
+          ? "grid-rows-[0.25rem_1rem]"
+          : "grid-rows-[1rem_0.25rem_1rem]",
+      )}
+    >
+      {!hideProgressCount ? (
+        <span
+          aria-label={`${totalCount} sorudan ${answeredCount} tanesi cevaplandı`}
+          className="type-label text-center text-muted-foreground tabular-nums"
+        >
+          {answeredCount} / {totalCount || "—"}
+        </span>
+      ) : null}
       <QuestionSessionProgress
         answeredCount={answeredCount}
         className="h-1"
+        fillClassName={progressFillClassName}
         totalCount={totalCount}
       />
       <div className="flex items-center justify-center gap-2.5">

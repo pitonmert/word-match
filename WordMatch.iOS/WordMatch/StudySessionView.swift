@@ -138,7 +138,7 @@ struct StudySessionView: View {
     }
 
     private var showsSessionAccessory: Bool {
-        if model.isShowingResults { return model.session.summary.canContinue }
+        if model.isShowingResults { return model.session.summary.canReview || model.session.summary.canStartTopic }
         return isDisplayingWrittenQuestion && !dynamicTypeSize.isAccessibilitySize
             && model.feedback == nil && !model.operationInProgress
     }
@@ -258,7 +258,12 @@ struct StudySessionView: View {
     private var questionHeader: some View {
         let progress = model.session.progress
         let firstRoundTotal = model.session.firstRoundQuestionCount ?? progress.totalCount
-        let firstRoundAnswered = min(progress.answeredCount, firstRoundTotal)
+        let isRetry = isDisplayingRetry
+        let isReview = !isRetry && (model.session.mode == .review || model.displayedQuestion?.isIntroduction == false)
+        let tint = isRetry ? MatchTheme.warning : isReview ? MatchTheme.reinforcement : MatchTheme.muted
+        let total = isRetry ? max(0, progress.totalCount - firstRoundTotal) : firstRoundTotal
+        let answered = isRetry ? max(0, progress.answeredCount - firstRoundTotal) : min(progress.answeredCount, firstRoundTotal)
+        let stage = isRetry ? "Yeniden dene" : isReview ? "Pekiştirme" : "Yeni kelime"
         return HStack(spacing: 12) {
             Button(action: model.close) {
                 Image(systemName: "xmark")
@@ -269,37 +274,23 @@ struct StudySessionView: View {
             .accessibilityLabel("Kapat")
             .disabled(model.operationInProgress)
 
-            let isReview = model.session.mode == .review ||
-                (model.displayedQuestion?.isIntroduction == false && !isDisplayingRetry)
-            if isReview {
-                Image(systemName: "arrow.clockwise")
-                    .foregroundStyle(MatchTheme.muted)
-                    .frame(width: 20)
-                    .accessibilityLabel("Pekiştirme")
-                    .accessibilityIdentifier("study.reinforcement")
-            } else {
-                Color.clear
-                    .frame(width: 20, height: 1)
-                    .accessibilityHidden(true)
-            }
+            Image(systemName: isRetry ? "arrow.uturn.backward" : isReview ? "arrow.clockwise" : "book")
+                .foregroundStyle(tint)
+                .frame(width: 20)
+                .accessibilityLabel(stage)
+                .accessibilityIdentifier(isRetry ? "study.retry" : isReview ? "study.reinforcement" : "study.normal")
 
-            if isDisplayingRetry {
-                Spacer(minLength: 0)
-                Text("Tekrar · \(progress.totalCount - progress.answeredCount) soru kaldı")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(stage)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(MatchTheme.muted)
-                    .accessibilityIdentifier("study.retry.remaining")
-            } else {
-                MatchProgress(count: firstRoundAnswered, total: firstRoundTotal)
-                ZStack(alignment: .trailing) {
-                    Text("\(firstRoundTotal) / \(firstRoundTotal)").hidden()
-                    Text("\(firstRoundAnswered) / \(firstRoundTotal)")
-                }
-                .font(.subheadline.monospacedDigit().weight(.medium))
-                .foregroundStyle(MatchTheme.muted)
-                .fixedSize()
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(firstRoundTotal) sorudan \(firstRoundAnswered) tanesi cevaplandı")
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .accessibilityIdentifier(isRetry ? "study.retry.remaining" : "study.stage")
+                    .accessibilityValue("\(total) sorudan \(answered) tanesi cevaplandı")
+
+                MatchProgress(count: answered, total: total, tint: tint)
+
             }
 
             if let question = model.displayedQuestion {
@@ -577,7 +568,7 @@ struct StudySessionView: View {
                     Text("Cevabı gönder").hidden()
                     Text("Sonraki soru").hidden()
                     Text("Bitir").hidden()
-                    Text("Tekrara geç").hidden()
+                    Text("Tekrar dene").hidden()
                     Text(model.feedback == nil ? "Cevabı gönder" : feedbackActionTitle)
                 }
             }
@@ -595,7 +586,7 @@ struct StudySessionView: View {
                     ZStack {
                         Text("Sonraki soru").hidden()
                         Text("Bitir").hidden()
-                        Text("Tekrara geç").hidden()
+                        Text("Tekrar dene").hidden()
                         Text(feedbackActionTitle)
                     }
                 }
@@ -615,7 +606,7 @@ struct StudySessionView: View {
         if model.session.status == .completed {
             return "Bitir"
         }
-        if !isDisplayingRetry, isRetryQuestion(model.session.question) { return "Tekrara geç" }
+        if !isDisplayingRetry, isRetryQuestion(model.session.question) { return "Tekrar dene" }
         return "Sonraki soru"
     }
 
@@ -633,10 +624,22 @@ struct StudySessionView: View {
         if model.isShowingResults {
             Group {
                 if showsSessionAccessory {
-                    Button("Devam et", action: model.continueStudy)
-                        .buttonStyle(PrimaryButtonStyle())
-                        .accessibilityIdentifier("study.results.continue")
-                        .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
+                    VStack(spacing: 8) {
+                        if model.session.summary.canReview {
+                            Text("Daha önce çalıştığın kelimeleri hatırla.")
+                                .font(.subheadline)
+                                .foregroundStyle(MatchTheme.muted)
+                            Button("Pekiştir") { model.continueStudy(review: true) }
+                                .buttonStyle(PrimaryButtonStyle())
+                                .accessibilityIdentifier("study.results.review")
+                        }
+                        if model.session.summary.canStartTopic {
+                            Button("Devam et") { model.continueStudy() }
+                                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canReview))
+                                .accessibilityIdentifier("study.results.continue")
+                        }
+                    }
+                    .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
                 } else {
                     PrimaryButtonStyle.labelLayout(Text("Devam et")).hidden()
                 }

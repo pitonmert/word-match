@@ -1259,6 +1259,42 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
+    public async Task SeparateReviewContinuationKeepsNewWordsAndReviewInDistinctSessions()
+    {
+        using var client = CreateClient();
+        var email = await RegisterAsync(client);
+        var source = await StartTopicAsync(client);
+        while (source.GetProperty("status").GetString() == "Active")
+            source = await AnswerUnknownAndReadSessionAsync(client, source);
+        await MakeMasteryDueAsync(email);
+
+        const string options = "?questionPackage=1&endOfSessionRetry=1&separateReview=1";
+        var url = $"/api/study-sessions/{source.GetProperty("sessionId").GetGuid()}/continue" + options;
+        var topic = await ReadJsonAsync(await PostAsync(client, url + "&nextMode=Topic", new { }));
+        Assert.Equal("Topic", topic.GetProperty("mode").GetString());
+        Assert.All(topic.GetProperty("questionPackage").EnumerateArray(),
+            item => Assert.True(item.GetProperty("question").GetProperty("isIntroduction").GetBoolean()));
+        while (topic.GetProperty("status").GetString() == "Active")
+            topic = await AnswerPackagedAsync(client, topic);
+
+        var summary = topic.GetProperty("summary");
+        Assert.True(summary.GetProperty("reviewQuestionCount").GetInt32() > 0);
+        Assert.True(summary.GetProperty("canContinueTopic").GetBoolean());
+        var review = await ReadJsonAsync(await PostAsync(client,
+            $"/api/study-sessions/{topic.GetProperty("sessionId").GetGuid()}/continue" + options + "&nextMode=Review",
+            new { }));
+        Assert.Equal("Review", review.GetProperty("mode").GetString());
+        Assert.All(review.GetProperty("questionPackage").EnumerateArray(),
+            item => Assert.False(item.GetProperty("question").GetProperty("isIntroduction").GetBoolean()));
+        var firstRound = review.GetProperty("firstRoundQuestionCount").GetInt32();
+        review = await AnswerPackagedAsync(client, review, reveal: true);
+        Assert.Equal(firstRound + 1, review.GetProperty("progress").GetProperty("totalCount").GetInt32());
+        while (review.GetProperty("status").GetString() == "Active")
+            review = await AnswerPackagedAsync(client, review);
+        Assert.True(review.GetProperty("summary").GetProperty("canContinueTopic").GetBoolean());
+    }
+
+    [Fact]
     public async Task UnifiedContinueFallsBackToDueReviewsAndResumesThem()
     {
         using var client = CreateClient();

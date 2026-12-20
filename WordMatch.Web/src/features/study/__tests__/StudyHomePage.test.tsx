@@ -412,14 +412,14 @@ describe("StudyHomePage", () => {
     );
   });
 
-  it("keeps reinforcement out of the home dashboard", async () => {
+  it("offers an independent reinforcement action on the home dashboard", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue(overview);
     renderHome();
 
     await screen.findByRole("heading", { name: "Hayvanlar" });
     expect(
       screen.queryByRole("button", { name: /Pekiştir/ }),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
   });
 
   it("resumes the exact active session without creating another", async () => {
@@ -605,7 +605,7 @@ describe("StudyHomePage", () => {
       nextAction: null,
       reviewQuestionCount: 5,
     });
-    vi.mocked(continueStudySession).mockResolvedValue({
+    vi.mocked(startStudySession).mockResolvedValue({
       ...session,
       mode: "Review",
       topic: null,
@@ -615,8 +615,10 @@ describe("StudyHomePage", () => {
     expect(
       await screen.findByRole("heading", { name: "Pekiştirme" }),
     ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Tekrarı başlat" }));
-    expect(continueStudySession).toHaveBeenCalledOnce();
+    await user.click(screen.getByRole("button", { name: "Pekiştir" }));
+    expect(vi.mocked(startStudySession).mock.calls[0]?.[0]).toEqual({
+      mode: "Review",
+    });
   });
 
   it("renders loading and retries an overview error", async () => {

@@ -27,6 +27,7 @@ import {
   QuestionSessionCard,
   QuestionSessionCardTitle,
 } from "@/features/question-session/components/QuestionSessionCard";
+import { QuestionSessionProgress } from "@/features/question-session/components/QuestionSessionProgress";
 import { QuestionSessionStats } from "@/features/question-session/components/QuestionSessionStats";
 import { QuestionSkeleton } from "@/features/question-session/components/QuestionSkeleton";
 import { WrittenAnswerField } from "@/features/question-session/components/WrittenAnswerField";
@@ -168,7 +169,7 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
   const nextLabel = isLastQuestion
     ? "Sonuçları gör"
     : entersRetry
-      ? "Tekrara geç"
+      ? "Tekrar dene"
       : "Devam et";
 
   const markQuestion = () => {
@@ -500,17 +501,27 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
       contentClassName={isBrowsingResults ? "p-0" : "px-6 pt-1.5 pb-2"}
       footer={
         inRetry ? (
-          <p
-            className="type-label w-full text-center text-muted-foreground"
-            role="status"
-          >
-            Tekrar ·{" "}
-            {displaySession.progress.totalCount -
-              displaySession.progress.answeredCount}{" "}
-            soru kaldı
-          </p>
+          <div className="grid gap-2 px-6 py-3.5">
+            <QuestionSessionProgress
+              answeredCount={Math.max(
+                0,
+                displaySession.progress.answeredCount - (firstRound ?? 0),
+              )}
+              totalCount={Math.max(
+                0,
+                displaySession.progress.totalCount - (firstRound ?? 0),
+              )}
+              fillClassName="bg-warning"
+            />
+          </div>
         ) : (
           <QuestionSessionStats
+            hideProgressCount
+            progressFillClassName={
+              session.mode === "Review" || !question.isIntroduction
+                ? "bg-info"
+                : "bg-muted-foreground"
+            }
             correctCount={displaySession.progress.correctCount}
             isResultSelectionDisabled={
               isSubmitting ||
@@ -566,10 +577,11 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
               </Button>
             }
             isReinforcement={
-              displaySession.mode === "Review" ||
-              (!question.isIntroduction && !inRetry)
+              !inRetry &&
+              (displaySession.mode === "Review" || !question.isIntroduction)
             }
             question={question}
+            inRetry={inRetry}
             titleRef={titleRef}
           />
         )
@@ -700,11 +712,13 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
 function StudyCardHeader({
   reportButton,
   isReinforcement,
+  inRetry,
   question,
   titleRef,
 }: {
   reportButton: ReactNode;
   isReinforcement: boolean;
+  inRetry: boolean;
   question: StudyQuestion;
   titleRef: RefObject<HTMLHeadingElement | null>;
 }) {
@@ -734,7 +748,7 @@ function StudyCardHeader({
   }, [isReinforcementExplanationOpen]);
 
   return (
-    <div className="relative grid h-12 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center">
+    <div className="relative grid min-h-12 grid-cols-[2.5rem_minmax(0,1fr)_2.5rem] items-center">
       {reportButton}
       <div className="col-start-2 row-start-1 flex min-w-0 items-center justify-center gap-1.5">
         {isReinforcement ? (
@@ -769,13 +783,31 @@ function StudyCardHeader({
             </button>
           </span>
         ) : null}
-        <h1
-          ref={titleRef}
-          className="min-w-0 truncate text-center text-xl/7 font-semibold outline-none sm:text-2xl/8"
-          tabIndex={-1}
-        >
-          {question.prompt}
-        </h1>
+        <div className="min-w-0 text-center">
+          <p
+            className={cn(
+              "type-label",
+              inRetry
+                ? "text-warning"
+                : isReinforcement
+                  ? "text-info"
+                  : "text-muted-foreground",
+            )}
+          >
+            {inRetry
+              ? "Yeniden dene"
+              : isReinforcement
+                ? "Pekiştirme"
+                : "Yeni kelime"}
+          </p>
+          <h1
+            ref={titleRef}
+            className="min-w-0 truncate text-center text-xl/7 font-semibold outline-none sm:text-2xl/8"
+            tabIndex={-1}
+          >
+            {question.prompt}
+          </h1>
+        </div>
       </div>
       {isReinforcement && isReinforcementExplanationOpen ? (
         <span
@@ -873,7 +905,8 @@ function StudyCompletionCard({ session }: { session: StudySession }) {
           : "correct",
     );
   const continueStudy = useMutation({
-    mutationFn: () => continueAfterStudySession(session.sessionId),
+    mutationFn: (mode: "Topic" | "Review") =>
+      continueAfterStudySession(session.sessionId, mode),
     onSuccess: (nextSession) => {
       void queryClient.invalidateQueries({ queryKey: studyOverviewQueryKey });
       navigate(`/session/${nextSession.sessionId}`, {
@@ -904,7 +937,7 @@ function StudyCompletionCard({ session }: { session: StudySession }) {
             <p className="type-body text-muted-foreground">
               {session.mode === "Topic" && session.topic
                 ? `${session.topic.level} · ${getTopicLabel(session.topic.topic)}`
-                : "Pekiştirme çalışması"}
+                : "Pekiştirme"}
             </p>
           </div>
           {session.mode === "Topic" && session.topic ? (
@@ -923,12 +956,30 @@ function StudyCompletionCard({ session }: { session: StudySession }) {
         />
 
         <footer aria-label="Oturum eylemleri" className="grid w-full gap-2">
-          {session.summary.canContinue ? (
+          {session.summary.reviewQuestionCount > 0 ? (
+            <>
+              <p className="type-body text-center text-muted-foreground">
+                Daha önce çalıştığın kelimeleri hatırla.
+              </p>
+              <Button
+                disabled={continueStudy.isPending || returnHome.isPending}
+                size="lg"
+                type="button"
+                onClick={() => continueStudy.mutate("Review")}
+              >
+                Pekiştir
+              </Button>
+            </>
+          ) : null}
+          {(session.summary.canContinueTopic ?? session.summary.canContinue) ? (
             <Button
               disabled={continueStudy.isPending || returnHome.isPending}
               size="lg"
               type="button"
-              onClick={() => continueStudy.mutate()}
+              variant={
+                session.summary.reviewQuestionCount > 0 ? "outline" : "default"
+              }
+              onClick={() => continueStudy.mutate("Topic")}
             >
               {continueStudy.isPending ? "Hazırlanıyor..." : "Devam et"}
             </Button>

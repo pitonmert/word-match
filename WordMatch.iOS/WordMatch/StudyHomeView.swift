@@ -181,7 +181,7 @@ struct StudyHomeView: View {
             topic.id.map { ($0, topic) }
         })
         let homeID = homeTopic?.id ?? 0
-        let showSpecialCard = homeTopic == nil
+        let showSpecialCard = homeTopic == nil || (hasReview && action?.kind == .startTopic)
         let selectedTopic = selectedID.flatMap { topicsByID[$0] }
         let selectedAction = cardAction(
             for: action, topic: selectedTopic, reviewCount: overview.reviewQuestionCount,
@@ -205,7 +205,7 @@ struct StudyHomeView: View {
                         HStack(spacing: 8) {
                             if showSpecialCard {
                                 topicCard(
-                                    id: 0, action: action, topic: nil, reviewCount: overview.reviewQuestionCount,
+                                    id: 0, action: homeTopic == nil ? action : nil, topic: nil, reviewCount: overview.reviewQuestionCount,
                                     emptyTitle: canStudy ? nil : overview.curriculumCompleted
                                         ? "Tüm konular tamamlandı" : "Çalışma yok"
                                 )
@@ -351,7 +351,7 @@ struct StudyHomeView: View {
     }
 
     private var detailLines: Int {
-        dynamicTypeSize.isAccessibilitySize ? 4 : dynamicTypeSize >= .xxLarge ? 2 : 1
+        dynamicTypeSize.isAccessibilitySize ? 4 : 2
     }
 
     @ViewBuilder
@@ -363,7 +363,7 @@ struct StudyHomeView: View {
         let isCompleted = topic?.isCompleted == true
         let progressDescription = topic.map { "\(title), \($0.introducedWordCount) / \($0.wordCount) kelime" }
             ?? (action?.pendingResults == nil && emptyTitle == nil && reviewCount > 0
-                ? "\(title), \(reviewCount) soru" : title)
+                ? "\(title), Daha önce çalıştığın kelimeleri hatırla." : title)
         let content = VStack(spacing: 16) {
             HStack {
                 Spacer(minLength: 0)
@@ -463,7 +463,7 @@ struct StudyHomeView: View {
             return CardAction(title: "Bu cihazdan devam et", showsLabel: true) { isConfirmingTakeover = true }
         case nil:
             if reviewCount > 0 {
-                return CardAction(title: "Tekrarı başlat") { openSession { try await client.startReview() } }
+                return CardAction(title: "Pekiştir") { openSession { try await client.startReview() } }
             }
             return nil
         }

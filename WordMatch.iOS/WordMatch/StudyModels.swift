@@ -184,6 +184,10 @@ struct StudyAnswer: Decodable, Sendable {
 
 struct StudySummary: Codable, Sendable {
     let canContinue: Bool
+    var reviewQuestionCount: Int? = nil
+    var canContinueTopic: Bool? = nil
+    var canReview: Bool { (reviewQuestionCount ?? 0) > 0 }
+    var canStartTopic: Bool { canContinueTopic ?? canContinue }
     let results: [Result]
 
     struct Result: Codable, Sendable {
