@@ -180,7 +180,13 @@ struct StudyHomeView: View {
         let topicsByID = Dictionary(uniqueKeysWithValues: cards.compactMap { topic in
             topic.id.map { ($0, topic) }
         })
+        let homeID = homeTopic?.id ?? 0
         let showSpecialCard = homeTopic == nil
+        let selectedTopic = selectedID.flatMap { topicsByID[$0] }
+        let selectedAction = cardAction(
+            for: action, topic: selectedTopic, reviewCount: overview.reviewQuestionCount,
+            isPreview: selectedID != homeID
+        )
         let pageCount = cards.compactMap(\.id).count + (showSpecialCard ? 1 : 0)
         let sideInset: CGFloat = 40
         let cardWidth = max(1, width - 2 * sideInset)
@@ -194,45 +200,63 @@ struct StudyHomeView: View {
                         .disabled(isBusy)
                         .sheet(isPresented: $showsTopics) { topicList(overview.levels) }
                 }
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        if showSpecialCard {
-                            topicCard(
-                                id: 0, action: action, topic: nil, reviewCount: overview.reviewQuestionCount,
-                                emptyTitle: canStudy ? nil : overview.curriculumCompleted
-                                    ? "Tüm konular tamamlandı" : "Çalışma yok"
-                            )
-                            .frame(width: cardWidth).accessibilityHidden(selectedID != 0).id(0)
-                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            if showSpecialCard {
+                                topicCard(
+                                    id: 0, action: action, topic: nil, reviewCount: overview.reviewQuestionCount,
+                                    emptyTitle: canStudy ? nil : overview.curriculumCompleted
+                                        ? "Tüm konular tamamlandı" : "Çalışma yok"
+                                )
+                                .frame(width: cardWidth).accessibilityHidden(selectedID != 0).id(0)
+                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                    Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
+                                }
+                            }
+                            ForEach(cards.compactMap(\.id), id: \.self) { id in
+                                if let item = topicsByID[id] {
+                                    topicCard(id: id, action: action, topic: item, reviewCount: overview.reviewQuestionCount,
+                                              isPreview: id != homeTopic?.id)
+                                        .frame(width: cardWidth)
+                                        .accessibilityHidden(selectedID != id)
+                                        .id(id)
+                                        .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                            Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
+                                        }
+                                }
                             }
                         }
-                        ForEach(cards.compactMap(\.id), id: \.self) { id in
-                            if let item = topicsByID[id] {
-                                topicCard(id: id, action: action, topic: item, reviewCount: overview.reviewQuestionCount,
-                                          isPreview: id != homeTopic?.id)
-                                    .frame(width: cardWidth)
-                                    .accessibilityHidden(selectedID != id)
-                                    .id(id)
-                                    .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                        Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
-                                    }
-                            }
-                        }
+                        .scrollTargetLayout()
                     }
-                    .scrollTargetLayout()
+                    .frame(width: width)
+                    .contentMargins(.horizontal, sideInset, for: .scrollContent)
+                    .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+                    .scrollPosition(id: $selectedID, anchor: .center)
+                    .scrollIndicators(.hidden)
+                    .scrollDisabled(isBusy)
+                    .accessibilityIdentifier("study.topics")
+                    .task(id: homeID) {
+                        // Target the server-selected card after the scroll view has mounted.
+                        await Task.yield()
+                        guard !Task.isCancelled else { return }
+                        selectedID = homeID
+                        proxy.scrollTo(homeID, anchor: .center)
+                    }
                 }
-                .frame(width: width)
-                .contentMargins(.horizontal, sideInset, for: .scrollContent)
-                .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-                .scrollPosition(id: $selectedID, anchor: .center)
-                .scrollIndicators(.hidden)
-                .scrollDisabled(isBusy)
-                .accessibilityIdentifier("study.topics")
             }
             VStack(spacing: 20) {
                 if action?.kind == .unavailable {
                     Label("Çalışma başka bir cihazda açık", systemImage: "rectangle.on.rectangle")
+                        .font(.subheadline)
+                        .foregroundStyle(MatchTheme.muted)
+                }
+                if let selectedAction, selectedAction.showsLabel {
+                    Text(selectedAction.title)
+                        .font(.subheadline)
+                        .foregroundStyle(MatchTheme.muted)
+                } else if selectedID == homeID && action?.pendingResults != nil {
+                    Text("Oturum tamamlandı")
                         .font(.subheadline)
                         .foregroundStyle(MatchTheme.muted)
                 }
@@ -341,21 +365,8 @@ struct StudyHomeView: View {
             ?? (action?.pendingResults == nil && emptyTitle == nil && reviewCount > 0
                 ? "\(title), \(reviewCount) soru" : title)
         let content = VStack(spacing: 16) {
-            HStack(alignment: .center) {
-                Group {
-                    if let cardAction, cardAction.showsLabel {
-                        Text(cardAction.title)
-                    } else if !isPreview && emptyTitle == nil {
-                        Text(cardHeading(for: action))
-                    } else {
-                        Text(" ")
-                    }
-                }
-                .font(.subheadline.weight(.semibold))
-                .lineLimit(detailLines, reservesSpace: true)
-                .multilineTextAlignment(.leading)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
+            HStack {
+                Spacer(minLength: 0)
                 Text(topic?.level ?? "A1")
                     .font(.subheadline.bold())
                     .fixedSize()
@@ -418,11 +429,6 @@ struct StudyHomeView: View {
                 .accessibilityValue(isCompleted ? "\(progressDescription), Tamamlandı" : progressDescription)
                 .accessibilityIdentifier("study.topic.\(id)")
         }
-    }
-
-    private func cardHeading(for action: StudyNextAction?) -> LocalizedStringKey {
-        if action?.pendingResults != nil { return "Oturum tamamlandı" }
-        return action?.kind == .resume ? "Kaldığın yer" : "Sıradaki çalışma"
     }
 
     private func cardAction(for action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int,

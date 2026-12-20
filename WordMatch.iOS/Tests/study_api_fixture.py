@@ -14,6 +14,7 @@ TOPIC = {
 }
 NEXT_TOPIC = {**TOPIC, "id": 2, "topic": "Colors"}
 THIRD_TOPIC = {**TOPIC, "id": 3, "topic": "ArtsAndEntertainment"}
+LATE_TOPIC = {**TOPIC, "id": 20, "topic": "Transportation"}
 COMPLETED_TOPIC = {**TOPIC, "id": 4, "topic": "EmotionsAndPersonality", "introducedWordCount": 2,
                    "recognitionWordCount": 2, "isCompleted": True}
 AUTH_COOKIE = "WordMatch.Auth.Development=fixture"
@@ -30,7 +31,7 @@ class StudyFixture:
         # Each scenario has its own account, while relaunches within a scenario retain the same queue.
         USER["userId"] = str(uuid4())
         self.scenario = scenario
-        self.topic = TOPIC
+        self.topic = LATE_TOPIC if scenario == "late-topic" else TOPIC
         self.signed_in = False
         self.token_number = 0
         self.token = None
@@ -61,7 +62,7 @@ class StudyFixture:
             self.questions = [("kedi", CAT_FEEDBACK, []), ("köpek", "dog", []), ("kuş", "bird", []), CHOICE]
         elif self.scenario == "written-alternatives":
             self.questions = [("kedi", CAT_FEEDBACK, []), ("ev kedisi", CAT_FEEDBACK, []), CHOICE]
-        elif self.scenario in ("restore", "offline-results"):
+        elif self.scenario in ("restore", "offline-results", "late-topic"):
             self.questions = [CHOICE]
         elif self.scenario == "visual":
             self.questions = [CHOICE] * 8
@@ -88,14 +89,17 @@ class StudyFixture:
                 action["topic"] = NEXT_TOPIC
                 action["pendingResults"] = {"topic": self.topic if self.mode == "Topic" else None}
         elif self.next_work == "Topic":
-            action = {"kind": "StartTopic", "sessionId": None, "topic": TOPIC}
+            action = {"kind": "StartTopic", "sessionId": None, "topic": self.topic if self.scenario == "late-topic" else TOPIC}
         topics = [TOPIC]
-        if self.scenario in ("topics", "card-layout"):
+        if self.scenario in ("topics", "card-layout", "late-topic"):
             topics += [NEXT_TOPIC, THIRD_TOPIC]
         if self.scenario == "card-layout":
             topics.append(COMPLETED_TOPIC)
+        if self.scenario == "late-topic":
+            topics.extend({**TOPIC, "id": index} for index in range(4, 20))
+            topics.append(LATE_TOPIC)
         return {
-            "curriculumTopic": TOPIC if self.next_work == "Topic" else None,
+            "curriculumTopic": (self.topic if self.scenario == "late-topic" else TOPIC) if self.next_work == "Topic" else None,
             "curriculumCompleted": self.next_work != "Topic",
             "reviewQuestionCount": int(self.next_work == "Review"),
             "nextAction": action, "levels": [{"level": "A1", "topics": topics}],

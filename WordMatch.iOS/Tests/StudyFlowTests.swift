@@ -697,6 +697,37 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testHomeCentersLaterTopicOnLaunchAndRelaunch() async throws {
+        let app = try await signIn(scenario: "late-topic")
+        let card = app.buttons["study.topic.20"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(card.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertFalse(app.staticTexts["Sıradaki çalışma"].exists)
+        tap("Başla", in: app)
+        tap("Kapat", in: app)
+
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(card.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertEqual(card.label, "Devam et")
+        XCTAssertFalse(app.staticTexts["Kaldığın yer"].exists)
+
+        tap("Devam et", in: app)
+        tap("Cevabı göster", in: app)
+        XCTAssertTrue(app.buttons["Bitir"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(card.frame.midX, app.frame.midX, accuracy: 2)
+        XCTAssertEqual(card.label, "Sonuçları gör")
+    }
+
+    @MainActor
     func testRelaunchShowsHomeBeforeResumingActiveWorkOrPendingResults() async throws {
         let app = try await signIn(scenario: "restore")
         tap("Başla", in: app)
