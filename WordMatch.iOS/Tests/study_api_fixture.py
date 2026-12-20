@@ -29,7 +29,7 @@ CAT_FEEDBACK = ", ".join(CAT_ANSWERS)
 class StudyFixture:
     def reset(self, scenario):
         # Each scenario has its own account, while relaunches within a scenario retain the same queue.
-        USER["userId"] = str(uuid4())
+        USER.update(userId=str(uuid4()), email="fixture@example.test", username="fixture")
         self.scenario = scenario
         self.topic = LATE_TOPIC if scenario == "late-topic" else TOPIC
         self.signed_in = False
@@ -37,6 +37,7 @@ class StudyFixture:
         self.token = None
         self.antiforgery_rejections = 0
         self.answer_requests = 0
+        self.registration_requests = 0
         self.session_reads = 0
         self.takeover_requests = 0
         self.release_requests = 0
@@ -217,7 +218,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(200, {"answers": fixture.answer_requests, "takeovers": fixture.takeover_requests,
                              "releases": fixture.release_requests, "sessionReads": fixture.session_reads,
                              "antiforgeryRequests": fixture.token_number,
-                             "antiforgeryRejections": fixture.antiforgery_rejections})
+                             "antiforgeryRejections": fixture.antiforgery_rejections,
+                             "registrations": fixture.registration_requests})
         elif self.route == "/__test/reports":
             self.reply(200, list(fixture.reports.values()))
         elif self.route == "/api/auth/antiforgery":
@@ -275,6 +277,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(204)
         if not self.validate_token():
             return
+        if self.route == "/api/auth/register":
+            fixture.registration_requests += 1
+            if body.get("username") == "fixture":
+                return self.reply(400, {"errors": {"DuplicateUserName": ["'fixture' kullanıcı adı zaten kullanılıyor."]}})
+            if body.get("email") != "learner@example.test" or body.get("username") != "learner" or body.get("password") != "Valid123":
+                return self.reply(400, {"errors": {"password": ["Kayıt bilgileri geçersiz."]}})
+            USER.update(email=body["email"], username=body["username"])
+            fixture.signed_in = True
+            fixture.token = None
+            expires = formatdate(time() + 3600, usegmt=True)
+            return self.reply(200, USER, f"{AUTH_COOKIE}; Path=/; HttpOnly; Expires={expires}")
         if self.route == "/api/auth/login":
             if body != {"identifier": "fixture", "password": "fixture-password"}:
                 return self.reply(401)

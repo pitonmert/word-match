@@ -41,6 +41,13 @@ final class APIClient {
         return try decode(AuthenticatedUser.self, from: data)
     }
 
+    func register(email: String, username: String, password: String) async throws -> AuthenticatedUser {
+        invalidateAuthentication()
+        let body = try JSONEncoder().encode(RegisterRequest(email: email, username: username, password: password))
+        let data = try await mutate(authURL("register"), body: body, cacheAntiforgeryToken: false)
+        return try decode(AuthenticatedUser.self, from: data)
+    }
+
     func signOut() async {
         invalidateAuthentication()
         defer { removeAuthCookies() }
@@ -232,6 +239,11 @@ final class APIClient {
             if httpResponse.statusCode == 401, authenticationGeneration == generation {
                 invalidateAuthentication()
             }
+            if httpResponse.statusCode == 400, request.url?.path == authURL("register").path,
+               let problem = try? JSONDecoder().decode(ValidationProblemResponse.self, from: data),
+               let message = problem.firstMessage {
+                throw APIError.validation(message)
+            }
             if httpResponse.statusCode == 400 || httpResponse.statusCode == 409,
                 let problem = try? JSONDecoder().decode(StudyProblemResponse.self, from: data)
             {
@@ -274,6 +286,23 @@ final class APIClient {
         let password: String
     }
 
+    private struct RegisterRequest: Encodable {
+        let email: String
+        let username: String
+        let password: String
+    }
+
+    private struct ValidationProblemResponse: Decodable {
+        let errors: [String: [String]]
+
+        var firstMessage: String? {
+            let fields = ["email", "username", "password"]
+            return (fields + errors.keys.sorted())
+                .compactMap { errors[$0]?.first }
+                .first
+        }
+    }
+
     private struct AntiforgeryResponse: Decodable {
         let token: String
     }
@@ -310,6 +339,7 @@ struct AuthenticatedUser: Decodable, Sendable {
 
 enum APIError: Error {
     case invalidResponse
+    case validation(String)
     case accessRequired
     case accessResponseInvalid
     case httpStatus(Int)

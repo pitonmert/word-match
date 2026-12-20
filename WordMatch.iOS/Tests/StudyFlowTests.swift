@@ -650,6 +650,57 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testRegistrationValidatesAndOpensPersistentSession() async throws {
+        continueAfterFailure = false
+        _ = try await fixture("reset", method: "POST", body: ["scenario": "registration"])
+        let app = XCUIApplication()
+        app.launch()
+        tap("Hesap oluştur", in: app)
+        XCTAssertTrue(app.textFields["E-posta"].waitForExistence(timeout: 8))
+        tap("Giriş yap", in: app)
+        XCTAssertTrue(app.textFields["E-posta veya kullanıcı adı"].waitForExistence(timeout: 5))
+        tap("Hesap oluştur", in: app)
+
+        let email = app.textFields["E-posta"]
+        let username = app.textFields["Kullanıcı adı"]
+        let password = app.secureTextFields["Parola"]
+        email.tap()
+        email.typeText("learner@example.test")
+        username.tap()
+        username.typeText("fixture")
+        password.tap()
+        password.typeText("weak")
+        tap("Hesap oluştur", in: app)
+        XCTAssertTrue(app.staticTexts["Parola en az 8 karakter, bir büyük harf, bir küçük harf ve bir rakam içermelidir."].waitForExistence(timeout: 5))
+        let invalid = try await counts()
+        XCTAssertEqual(invalid.registrations, 0)
+
+        password.tap()
+        password.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4) + "Valid123")
+        tap("Hesap oluştur", in: app)
+        XCTAssertTrue(app.staticTexts["'fixture' kullanıcı adı zaten kullanılıyor."].waitForExistence(timeout: 8))
+        let rejected = try await counts()
+        XCTAssertEqual(rejected.registrations, 1)
+        XCTAssertEqual(rejected.antiforgeryRequests, 1)
+
+        username.tap()
+        username.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 7) + "learner")
+        tap("Hesap oluştur", in: app)
+        XCTAssertTrue(app.buttons["Başla"].waitForExistence(timeout: 8))
+        let registered = try await counts()
+        XCTAssertEqual(registered.registrations, 2)
+        XCTAssertEqual(registered.antiforgeryRequests, 2)
+        tap("Hesap", in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["learner"].waitForExistence(timeout: 5), app.debugDescription)
+
+        XCUIDevice.shared.press(.home)
+        _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Başla"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testLoginAndHomeErrorsKeepPrimaryActionsInPlace() async throws {
         continueAfterFailure = false
         _ = try await fixture("reset", method: "POST", body: ["scenario": "study"])
@@ -661,7 +712,8 @@ final class StudyFlowTests: XCTestCase {
         let brand = app.staticTexts["Word Match"]
         let logoY = brand.frame.minY
         let loginY = login.frame.midY
-        XCTAssertEqual(brand.frame.midY, app.scrollViews.firstMatch.frame.midY, accuracy: 72)
+        let contentCenterY = (app.scrollViews.firstMatch.frame.minY + login.frame.minY) / 2
+        XCTAssertEqual(brand.frame.midY, contentCenterY, accuracy: 72)
         identifier.tap()
         identifier.typeText("fixture")
         let password = app.secureTextFields["Parola"]
@@ -960,5 +1012,6 @@ final class StudyFlowTests: XCTestCase {
         let sessionReads: Int
         let antiforgeryRequests: Int
         let antiforgeryRejections: Int
+        let registrations: Int
     }
 }
