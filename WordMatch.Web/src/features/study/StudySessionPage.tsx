@@ -58,7 +58,7 @@ import { reloadAt } from "@/lib/pageNavigation";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/lib/api/client";
 
-const correctAnswerAdvanceDelay = 800;
+const correctAnswerAdvanceDelay = 300;
 
 export default function StudySessionPage() {
   const { sessionId } = useParams();

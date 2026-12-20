@@ -568,7 +568,7 @@ describe("StudySessionPage", () => {
     ).toBeEnabled();
   });
 
-  it("advances a correct answer automatically after about 800 ms", async () => {
+  it("advances a correct answer automatically after 300 ms", async () => {
     const nextSession = makeNextQuestionSession("Correct");
     vi.mocked(answerStudyQuestion).mockResolvedValue(
       makeAnswer("Correct", nextSession, { correctIndex: 1, selectedIndex: 1 }),
@@ -579,11 +579,16 @@ describe("StudySessionPage", () => {
       progress: { ...activeSession.progress, totalCount: 2 },
     });
 
-    await user.click(screen.getByRole("button", { name: "kedi" }));
-
-    expect(
-      await screen.findByText(/Sonraki soru otomatik olarak yüklenecek\./),
-    ).toBeInTheDocument();
+    const timer = vi.spyOn(window, "setTimeout");
+    try {
+      await user.click(screen.getByRole("button", { name: "kedi" }));
+      expect(
+        await screen.findByText(/Sonraki soru otomatik olarak yüklenecek\./),
+      ).toBeInTheDocument();
+      expect(timer).toHaveBeenCalledWith(expect.any(Function), 300);
+    } finally {
+      timer.mockRestore();
+    }
     expect(screen.getByText("Sonraki soru…")).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Devam et" }),

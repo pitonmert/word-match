@@ -107,7 +107,7 @@ struct StudySessionView: View {
         .task(id: advanceKey) {
             guard let advanceKey else { return }
             do {
-                try await Task.sleep(for: .milliseconds(800))
+                try await Task.sleep(for: .milliseconds(300))
                 guard !Task.isCancelled, automaticAdvanceKey == advanceKey else { return }
                 model.advance()
             } catch {
