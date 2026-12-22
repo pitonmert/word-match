@@ -66,7 +66,7 @@ struct StudyHomeView: View {
         }
         .onChange(of: answerQueue.hasPendingAnswers) { _, pending in
             if !pending, case .ready(let overview) = state,
-               overview.reviewWork?.pendingResults != nil {
+               overview.reviewWork?.pendingResults != nil || overview.nextAction?.hasAnswers == false {
                 Task { await refresh() }
             }
         }
@@ -169,6 +169,9 @@ struct StudyHomeView: View {
             if work.kind == .unavailable { return .takeOver }
             if work.pendingResults != nil {
                 return answerQueue.hasPendingAnswers ? .sync : .refresh
+            }
+            if let id = work.sessionId, work.hasAnswers == false, !answerQueue.hasPendingAnswers(for: id) {
+                return .start
             }
             return work.sessionId == nil ? .refresh : .resume
         }
@@ -398,18 +401,19 @@ struct StudyHomeView: View {
         let action = overview.nextAction
         let hasReviewWork = overview.reviewWork != nil
         let topicAction = hasReviewWork ? nil : action
-        let homeTopic = overview.homeTopic
+        let homeTopic = homeTopic(for: overview)
         let topics = overview.levels.flatMap(\.topics)
         let cards = Self.cards(topics, including: homeTopic)
         let topicsByID = Dictionary(uniqueKeysWithValues: cards.compactMap { topic in
             topic.id.map { ($0, topic) }
         })
         let homeID = homeTopic?.id ?? 0
+        let actionTopicID = topicAction?.pendingResults?.topic?.id ?? topicAction?.topic?.id ?? homeID
         let showSpecialCard = homeTopic == nil
         let selectedTopic = selectedID.flatMap { topicsByID[$0] }
         let selectedAction = cardAction(
             for: action, topic: selectedTopic,
-            isPreview: hasReviewWork || selectedID != homeID, hasReviewWork: hasReviewWork
+            isPreview: hasReviewWork || selectedID != actionTopicID, hasReviewWork: hasReviewWork
         )
         let pageCount = cards.compactMap(\.id).count + (showSpecialCard ? 1 : 0)
         let canReturnToTopic = homeTopic != nil && pageCount > 1
@@ -449,7 +453,7 @@ struct StudyHomeView: View {
                         ForEach(cards.compactMap(\.id), id: \.self) { id in
                             if let item = topicsByID[id] {
                                 topicCard(id: id, action: action, topic: item, compact: compactCard,
-                                          isPreview: hasReviewWork || id != homeTopic?.id, hasReviewWork: hasReviewWork)
+                                          isPreview: hasReviewWork || id != actionTopicID, hasReviewWork: hasReviewWork)
                                     .frame(width: cardWidth)
                                     .accessibilityHidden(selectedID != id)
                                     .id(id)
@@ -724,7 +728,9 @@ struct StudyHomeView: View {
             return nil
         case .resume:
             if let id = action?.sessionId {
-                return CardAction(title: action?.pendingResults == nil ? "Devam et" : "Sonuçları gör") {
+                let title = action?.pendingResults != nil ? "Sonuçları gör"
+                    : action?.hasAnswers == false && !answerQueue.hasPendingAnswers(for: id) ? "Başla" : "Devam et"
+                return CardAction(title: title) {
                     openSession { try await client.studySession(id: id) }
                 }
             }
@@ -732,6 +738,15 @@ struct StudyHomeView: View {
         case .unavailable:
             return CardAction(title: "Bu cihazdan devam et", showsLabel: true) { isConfirmingTakeover = true }
         }
+    }
+
+    private func homeTopic(for overview: StudyOverview) -> StudyTopic? {
+        if let action = overview.nextAction, let id = action.sessionId,
+           action.hasAnswers == false, answerQueue.hasPendingAnswers(for: id),
+           let topic = action.topic {
+            return topic
+        }
+        return overview.homeTopic
     }
 
     private func isSuspendedTopic(_ id: Int) -> Bool {
@@ -777,7 +792,7 @@ struct StudyHomeView: View {
             }
             try Task.checkCancellation()
             refreshError = nil
-            selectedID = overview.homeTopic?.id ?? 0
+            selectedID = homeTopic(for: overview)?.id ?? 0
             state = .ready(overview)
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }

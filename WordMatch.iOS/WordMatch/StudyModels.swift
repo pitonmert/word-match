@@ -27,6 +27,7 @@ struct StudyOverview: Decodable, Sendable {
     var homeTopic: StudyTopic? {
         if let pending = nextAction?.pendingResults, let topic = pending.topic { return topic }
         if let preferredTopic { return preferredTopic }
+        if nextAction?.hasAnswers == false { return curriculumTopic }
         if reviewWork != nil { return curriculumTopic ?? nextAction?.topic }
         if let pending = nextAction?.pendingResults { return pending.topic }
         if let nextAction { return nextAction.topic }
@@ -43,6 +44,7 @@ struct StudyNextAction: Decodable, Sendable {
     let sessionId: UUID?
     let topic: StudyTopic?
     let pendingResults: PendingResults?
+    let hasAnswers: Bool?
 
     struct PendingResults: Decodable, Sendable {
         let topic: StudyTopic?

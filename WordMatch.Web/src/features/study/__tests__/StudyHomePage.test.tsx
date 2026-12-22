@@ -572,6 +572,39 @@ describe("StudyHomePage", () => {
     });
   });
 
+  it("keeps the last practiced topic when another topic has no answers", async () => {
+    const colors = overview.levels[0].topics.find((topic) => topic.id === 9)!;
+    vi.mocked(fetchStudyOverview).mockResolvedValue({
+      ...overview,
+      homeTopic: currentTopic,
+      suspendedTopicIds: [currentTopic.id],
+      nextAction: {
+        kind: "Resume",
+        sessionId: session.sessionId,
+        topic: colors,
+        hasAnswers: false,
+      },
+    });
+    vi.mocked(fetchStudySession).mockResolvedValue(session);
+    const user = userEvent.setup();
+    renderHome();
+    expect(
+      await screen.findByRole("heading", { name: "Hayvanlar" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Devam et" }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Tüm Konular" }));
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Konu seç" })).getByRole(
+        "button",
+        { name: /Renkler/ },
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Başla" }));
+    expect(fetchStudySession).toHaveBeenCalledWith(session.sessionId);
+  });
+
   it("resumes a suspended topic while a different topic is active", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue({
       ...overview,

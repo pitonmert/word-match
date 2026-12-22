@@ -19,7 +19,8 @@ public sealed record StudyNextActionResponse(
     StudyNextActionKind Kind,
     Guid? SessionId,
     StudyTopicResponse? Topic,
-    StudyPendingResultsResponse? PendingResults = null
+    StudyPendingResultsResponse? PendingResults = null,
+    bool? HasAnswers = null
 );
 
 public sealed record StudyPendingResultsResponse(StudyTopicResponse? Topic);

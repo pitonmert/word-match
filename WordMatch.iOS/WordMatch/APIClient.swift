@@ -63,6 +63,7 @@ final class APIClient {
         let request = URLRequest(url: baseURL.appending(path: "api/study").appending(queryItems: [
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
             URLQueryItem(name: "separateReview", value: "1"),
+            URLQueryItem(name: "answeredHome", value: "1"),
         ]))
         return try decode(StudyOverview.self, from: await send(request))
     }

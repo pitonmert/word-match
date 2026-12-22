@@ -33,6 +33,13 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.6.1](https://github.com/pitonmert/word-match/releases/tag/v0.6.1) - 2026-12-22
+
+### Fixed
+
+- Keep the last practiced topic when another topic is opened without answering a question.
+- Treat unattempted sessions as new work and preserve sessions with recorded answers.
+
 ## [v0.6.0](https://github.com/pitonmert/word-match/releases/tag/v0.6.0) - 2026-12-22
 
 ### Added

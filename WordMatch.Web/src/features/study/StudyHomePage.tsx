@@ -95,16 +95,18 @@ export default function StudyHomePage() {
   const homeTopic =
     nextAction?.pendingResults?.topic ??
     overview.data.homeTopic ??
-    nextAction?.topic ??
+    (nextAction?.hasAnswers === false ? curriculumTopic : nextAction?.topic) ??
     (reviewOnly ? null : curriculumTopic);
   const actionTopic = selectedTopic ?? homeTopic;
   const canStartReview =
     actionTopic === null && (reviewOnly || savedReview || activeReview);
   const offersReview = reviewQuestionCount > 0 || savedReview || activeReview;
-  const isResuming =
+  const isCurrentWork =
     resume !== null &&
     !activeReview &&
     (resume.pendingResults?.topic?.id ?? resume.topic?.id) === actionTopic?.id;
+  const isResuming = isCurrentWork && resume?.hasAnswers !== false;
+  const reviewHasProgress = activeReview && resume?.hasAnswers !== false;
   const isSavedTopic =
     actionTopic !== null &&
     overview.data.suspendedTopicIds?.includes(actionTopic.id) === true;
@@ -145,7 +147,7 @@ export default function StudyHomePage() {
   };
 
   const beginSelectedTopic = () => {
-    if (isResuming && resume?.sessionId) {
+    if (isCurrentWork && resume?.sessionId) {
       resumeSession.mutate(resume.sessionId);
       return;
     }
@@ -236,7 +238,7 @@ export default function StudyHomePage() {
                 isPending={takeOverSession.isPending}
                 onTakeOver={() => takeOverSession.mutate()}
               />
-            ) : isResuming ||
+            ) : isCurrentWork ||
               canStartReview ||
               isSavedTopic ||
               (actionTopic && !actionTopic.isCompleted) ? (
@@ -257,7 +259,7 @@ export default function StudyHomePage() {
                     : canStartReview
                       ? activeReview && resume?.pendingResults
                         ? "Sonuçları gör"
-                        : activeReview || savedReview
+                        : reviewHasProgress || savedReview
                           ? "Devam et"
                           : "Pekiştir"
                       : isSavedTopic
@@ -275,7 +277,7 @@ export default function StudyHomePage() {
               <Button disabled={isPending} type="button" onClick={beginReview}>
                 {activeReview && resume?.pendingResults
                   ? "Sonuçları gör"
-                  : activeReview || savedReview
+                  : reviewHasProgress || savedReview
                     ? "Devam et"
                     : "Pekiştir"}
               </Button>

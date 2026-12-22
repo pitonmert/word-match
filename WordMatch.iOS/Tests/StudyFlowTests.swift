@@ -83,6 +83,43 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testUnansweredTopicDoesNotChangeReturnTarget() async throws {
+        let app = try await signIn(scenario: "empty-topic")
+        let original = app.buttons["study.topic.1"]
+        let other = app.buttons["study.topic.2"]
+        let carousel = app.scrollViews["study.topics"]
+        XCTAssertTrue(original.waitForExistence(timeout: 8))
+        carousel.swipeLeft()
+        XCTAssertTrue(other.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tap("Başla", in: app)
+        tap("Kapat", in: app)
+        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(original.label, "Başla")
+
+        carousel.swipeLeft()
+        XCTAssertTrue(other.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(other.label, "Başla")
+        tap("study.returnToTopic", in: app)
+        tap("Başla", in: app)
+        tap("study.option.0", in: app)
+        XCTAssertTrue(app.textFields["study.writtenAnswer"].waitForExistence(timeout: 8))
+        tap("Kapat", in: app)
+        for _ in 0..<10 {
+            if try await counts().answers == 1 { break }
+            try await Task.sleep(for: .seconds(1))
+        }
+        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(original.label, "Devam et")
+
+        carousel.swipeLeft()
+        XCTAssertTrue(other.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        tap("Başla", in: app)
+        tap("Kapat", in: app)
+        XCTAssertTrue(original.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(original.label, "Devam et")
+    }
+
+    @MainActor
     func testTopicAndReviewResumeIndependently() async throws {
         let app = try await signIn(scenario: "topics")
         _ = try await fixture("review-availability", method: "POST", body: ["available": "true"])

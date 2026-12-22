@@ -29,6 +29,7 @@ export type StudyTopic = z.infer<typeof studyTopicSchema>;
 const studyNextActionSchema = z.object({
   kind: z.enum(["Resume", "StartTopic", "Unavailable"]),
   pendingResults: z.object({ topic: studyTopicSchema.nullable() }).nullish(),
+  hasAnswers: z.boolean().nullish(),
   sessionId: z.string().nullable(),
   topic: studyTopicSchema.nullable(),
 });
@@ -120,7 +121,7 @@ export const studyOverviewQueryKey = ["study", "overview"] as const;
 
 export function fetchStudyOverview(signal?: AbortSignal) {
   return apiRequest(
-    "/api/study?endOfSessionRetry=1&separateReview=1",
+    "/api/study?endOfSessionRetry=1&separateReview=1&answeredHome=1",
     studyOverviewSchema,
     {
       signal,

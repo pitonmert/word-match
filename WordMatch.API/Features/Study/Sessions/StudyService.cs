@@ -92,23 +92,29 @@ public sealed class StudyService(
                 .OrderByDescending(item => item.ContinuationReservedAtUtc)
                 .FirstOrDefaultAsync(cancellationToken)
             : null;
+        var activeHasAnswers = activeSession is not null && await HasAnswersAsync(activeSession.Id, cancellationToken);
         var suspended = await db.StudySessions.AsNoTracking()
-            .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended)
+            .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended
+                && item.Questions.Any(question => question.Outcome != null))
             .Select(item => new { item.Mode, item.CurriculumTopicId })
             .ToListAsync(cancellationToken);
         var latestTopicId = await db.StudySessions.AsNoTracking()
             .Where(item => item.UserId == userId && item.Mode == StudySessionMode.Topic
-                && item.Status != StudySessionStatus.Abandoned)
+                && item.Status != StudySessionStatus.Abandoned
+                && item.Questions.Any(question => question.Outcome != null))
             .OrderByDescending(item => item.LastActivityAtUtc)
             .ThenByDescending(item => item.StartedAtUtc)
             .Select(item => item.CurriculumTopicId)
             .FirstOrDefaultAsync(cancellationToken);
-        var preferredTopicId = activeSession?.Mode == StudySessionMode.Topic
-            ? activeSession.CurriculumTopicId : latestTopicId;
+        // Older iPhone builds use the home card as the active session target.
+        var wantsAnsweredHome = httpContextAccessor.HttpContext?.Request.Query["answeredHome"].ToString() == "1";
+        var prefersActiveTopic = activeSession?.Mode == StudySessionMode.Topic
+            && (activeHasAnswers || !wantsAnsweredHome);
+        var preferredTopicId = prefersActiveTopic ? activeSession!.CurriculumTopicId : latestTopicId;
         var homeTopic = activeTopics.FirstOrDefault(item => item.Id == preferredTopicId
             && (item.Words.Any(word => !completedWordIds.Contains(word.WordId))
                 || suspended.Any(work => work.CurriculumTopicId == item.Id)
-                || activeSession?.CurriculumTopicId == item.Id)) ?? curriculumTopic;
+                || prefersActiveTopic && activeSession?.CurriculumTopicId == item.Id)) ?? curriculumTopic;
 
         var session = activeSession ?? continuationReservation;
         var isSessionAvailable =
@@ -132,7 +138,8 @@ public sealed class StudyService(
                     nextActionTopic is null
                         ? null
                         : ToTopicResponse(nextActionTopic, completedWordIds, recognitionWordIds),
-                    pendingResults
+                    pendingResults,
+                    activeSession is null ? null : activeHasAnswers
                 )
             : plannableTopic is null ? null
             : new StudyNextActionResponse(
@@ -292,6 +299,10 @@ public sealed class StudyService(
         return await SaveNewSessionAsync(userId, deviceId, session, cancellationToken);
     }
 
+    private Task<bool> HasAnswersAsync(Guid sessionId, CancellationToken cancellationToken) =>
+        db.StudySessions.Where(item => item.Id == sessionId)
+            .AnyAsync(item => item.Questions.Any(question => question.Outcome != null), cancellationToken);
+
     private async Task<StartStudySessionResult> SwitchWorkAsync(
         string userId,
         StudySessionMode mode,
@@ -351,10 +362,12 @@ public sealed class StudyService(
                     if (topicId is null)
                     {
                         topicId = active?.Mode == StudySessionMode.Topic
+                            && await HasAnswersAsync(active.Id, cancellationToken)
                             ? active.CurriculumTopicId
                             : await db.StudySessions.AsNoTracking()
                                 .Where(item => item.UserId == userId && item.Mode == StudySessionMode.Topic
-                                    && item.Status != StudySessionStatus.Abandoned)
+                                    && item.Status != StudySessionStatus.Abandoned
+                                    && item.Questions.Any(question => question.Outcome != null))
                                 .OrderByDescending(item => item.LastActivityAtUtc)
                                 .ThenByDescending(item => item.StartedAtUtc)
                                 .Select(item => item.CurriculumTopicId).FirstOrDefaultAsync(cancellationToken);
@@ -407,7 +420,8 @@ public sealed class StudyService(
 
                 if (active is not null)
                 {
-                    active.Status = StudySessionStatus.Suspended;
+                    active.Status = await HasAnswersAsync(active.Id, cancellationToken)
+                        ? StudySessionStatus.Suspended : StudySessionStatus.Abandoned;
                     active.LastActivityAtUtc = NextActivity(active.LastActivityAtUtc, now);
                     // Free the single-active index before promoting the saved session.
                     await db.SaveChangesAsync(cancellationToken);
@@ -1737,7 +1751,8 @@ public sealed class StudyService(
             if (WantsSeparateReview)
             {
                 var suspendedWork = await db.StudySessions.AsNoTracking()
-                    .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended)
+                    .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended
+                        && item.Questions.Any(question => question.Outcome != null))
                     .Select(item => new { item.Mode, Remaining = item.Questions.Count(question => question.Outcome == null) })
                     .ToListAsync(cancellationToken);
                 canContinueTopic |= suspendedWork.Any(item => item.Mode == StudySessionMode.Topic);

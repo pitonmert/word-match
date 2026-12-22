@@ -91,7 +91,7 @@ class StudyFixture:
             return 200
         fields = ("mode", "topic", "session_id", "completed", "results", "questions",
                   "first_round_count", "word_ids", "introductions", "last_receipt")
-        if self.mode and not self.completed:
+        if self.mode and not self.completed and (self.scenario != "empty-topic" or self.results):
             self.suspended[current_key] = {field: deepcopy(getattr(self, field)) for field in fields}
         saved = self.suspended.pop(key, None)
         if saved:
@@ -102,7 +102,7 @@ class StudyFixture:
                 self.topic = topic
             self.start(mode)
             self.last_receipt = None
-        if mode == "Topic":
+        if mode == "Topic" and (self.scenario != "empty-topic" or self.results):
             self.last_topic = self.topic
         return 200 if saved else 201
 
@@ -112,13 +112,15 @@ class StudyFixture:
             action = {"kind": "Unavailable" if self.foreign else "Resume",
                       "sessionId": None if self.foreign else self.session_id,
                       "topic": self.topic if self.mode == "Topic" else None}
+            if self.scenario == "empty-topic":
+                action["hasAnswers"] = bool(self.results)
             if self.completed:
                 action["topic"] = NEXT_TOPIC
                 action["pendingResults"] = {"topic": self.topic if self.mode == "Topic" else None}
         elif self.next_work == "Topic":
             action = {"kind": "StartTopic", "sessionId": None, "topic": self.topic if self.scenario == "late-topic" else TOPIC}
         topics = [TOPIC]
-        if self.scenario in ("topics", "card-layout", "late-topic"):
+        if self.scenario in ("topics", "empty-topic", "card-layout", "late-topic"):
             topics += [NEXT_TOPIC, THIRD_TOPIC]
         if self.scenario == "card-layout":
             topics.append(COMPLETED_TOPIC)
@@ -131,7 +133,7 @@ class StudyFixture:
             "reviewQuestionCount": int(self.review_availability if self.review_availability is not None else
                                        self.next_work == "Review" or (self.scenario == "separate" and self.mode != "Review")),
             "nextAction": action, "levels": [{"level": "A1", "topics": topics}],
-            "homeTopic": self.last_topic if self.scenario == "topics" else None,
+            "homeTopic": self.last_topic if self.scenario in ("topics", "empty-topic") else None,
             "suspendedTopicIds": [topic_id for mode, topic_id in self.suspended if mode == "Topic"],
             "hasSuspendedReview": ("Review", None) in self.suspended,
         }
@@ -206,6 +208,8 @@ class StudyFixture:
             self.questions.append(self.questions[question["position"]])
             self.word_ids.append(question["wordId"])
             self.introductions.append(question["isIntroduction"])
+        if self.scenario == "empty-topic" and self.mode == "Topic":
+            self.last_topic = self.topic
         self.completed = len(self.results) == len(self.questions)
         if self.scenario == "retry":
             return 503, {}
@@ -343,11 +347,11 @@ class Handler(BaseHTTPRequestHandler):
         elif path == f"{root}/continue" and not fixture.mode and fixture.next_work == "Topic":
             fixture.start("Topic")
             self.reply(201, fixture.snapshot())
-        elif path == root and body.get("mode") == "Topic" and fixture.scenario == "topics":
+        elif path == root and body.get("mode") == "Topic" and fixture.scenario in ("topics", "empty-topic"):
             topic = next(topic for topic in (TOPIC, NEXT_TOPIC, THIRD_TOPIC) if topic["id"] == body["curriculumTopicId"])
             status = fixture.switch("Topic", topic)
             self.reply(status, fixture.snapshot())
-        elif path == root and body.get("mode") == "Review" and fixture.scenario == "topics":
+        elif path == root and body.get("mode") == "Review" and fixture.scenario in ("topics", "empty-topic"):
             self.reply(fixture.switch("Review"), fixture.snapshot())
         elif path == root and body.get("mode") == "Review" and not fixture.mode and (fixture.next_work == "Review" or fixture.scenario == "separate"):
             fixture.start("Review")

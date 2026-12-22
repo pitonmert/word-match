@@ -881,6 +881,42 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
+    public async Task OpeningAnUnansweredTopicDoesNotReplaceTheLastPracticedTopic()
+    {
+        using var client = CreateClient();
+        await RegisterAsync(client);
+        const string options = "?questionPackage=1&endOfSessionRetry=1&separateReview=1&answeredHome=1";
+        var overview = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        var firstTopicId = overview.GetProperty("curriculumTopic").GetProperty("id").GetInt32();
+        var colorId = GetTopicId(overview, "Colors");
+        var endpoint = "/api/study-sessions" + options;
+
+        var empty = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = colorId }));
+        var initialHome = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.Equal(firstTopicId, initialHome.GetProperty("homeTopic").GetProperty("id").GetInt32());
+        Assert.False(initialHome.GetProperty("nextAction").GetProperty("hasAnswers").GetBoolean());
+
+        var first = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions/continue" + options, new { }));
+        Assert.Equal(firstTopicId, first.GetProperty("topic").GetProperty("id").GetInt32());
+        first = await AnswerPackagedAsync(client, first, reveal: true);
+        var attempted = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.True(attempted.GetProperty("nextAction").GetProperty("hasAnswers").GetBoolean());
+
+        var other = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = colorId }));
+        Assert.NotEqual(empty.GetProperty("sessionId").GetGuid(), other.GetProperty("sessionId").GetGuid());
+        var home = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.Equal(firstTopicId, home.GetProperty("homeTopic").GetProperty("id").GetInt32());
+        Assert.False(home.GetProperty("nextAction").GetProperty("hasAnswers").GetBoolean());
+        Assert.Contains(home.GetProperty("suspendedTopicIds").EnumerateArray(), item => item.GetInt32() == firstTopicId);
+
+        var restored = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions/continue" + options, new { }));
+        Assert.Equal(first.GetProperty("sessionId").GetGuid(), restored.GetProperty("sessionId").GetGuid());
+        Assert.Equal(first.GetProperty("questionPackage").GetRawText(), restored.GetProperty("questionPackage").GetRawText());
+        var finalHome = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.DoesNotContain(finalHome.GetProperty("suspendedTopicIds").EnumerateArray(), item => item.GetInt32() == colorId);
+    }
+
+    [Fact]
     public async Task TopicAndReviewSwitchesPreserveQuestionOrderAndProgress()
     {
         using var client = CreateClient();
@@ -920,6 +956,7 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
         await MakeMasteryDueAsync(email);
         var review = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Review" }));
         Assert.Equal("Review", review.GetProperty("mode").GetString());
+        review = await AnswerPackagedAsync(client, review, reveal: true);
         var resumedSecond = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = colorId }));
         Assert.Equal(secondId, resumedSecond.GetProperty("sessionId").GetGuid());
         Assert.Equal(second.GetProperty("questionPackage").GetRawText(), resumedSecond.GetProperty("questionPackage").GetRawText());
