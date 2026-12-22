@@ -533,7 +533,7 @@ describe("StudyHomePage", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
-  it("asks before starting a selected topic replaces an active session", async () => {
+  it("starts another topic without a destructive confirmation", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue({
       ...overview,
       nextAction: {
@@ -564,15 +564,41 @@ describe("StudyHomePage", () => {
     await user.click(screen.getByRole("button", { name: "Başla" }));
 
     expect(
-      screen.getByRole("heading", { name: "Çalışma değiştirilsin mi?" }),
-    ).toBeInTheDocument();
-    expect(vi.mocked(startStudySession)).not.toHaveBeenCalled();
-
-    await user.click(screen.getByRole("button", { name: "Konuya geç" }));
+      screen.queryByRole("heading", { name: "Çalışma değiştirilsin mi?" }),
+    ).not.toBeInTheDocument();
     expect(vi.mocked(startStudySession).mock.calls[0]?.[0]).toEqual({
       mode: "Topic",
       curriculumTopicId: 9,
-      replaceActiveSession: true,
+    });
+  });
+
+  it("resumes a suspended topic while a different topic is active", async () => {
+    vi.mocked(fetchStudyOverview).mockResolvedValue({
+      ...overview,
+      homeTopic: currentTopic,
+      suspendedTopicIds: [9],
+      nextAction: {
+        kind: "Resume",
+        sessionId: session.sessionId,
+        topic: currentTopic,
+      },
+    });
+    vi.mocked(startStudySession).mockResolvedValue(session);
+    const user = userEvent.setup();
+    renderHome();
+    await user.click(
+      await screen.findByRole("button", { name: "Tüm Konular" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Konu seç" })).getByRole(
+        "button",
+        { name: /Renkler/ },
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Devam et" }));
+    expect(vi.mocked(startStudySession).mock.calls[0]?.[0]).toEqual({
+      mode: "Topic",
+      curriculumTopicId: 9,
     });
   });
 

@@ -6,8 +6,28 @@ struct StudyOverview: Decodable, Sendable {
     let reviewQuestionCount: Int
     let nextAction: StudyNextAction?
     let levels: [StudyLevel]
+    let preferredTopic: StudyTopic?
+    let suspendedTopicIds: [Int]?
+    let hasSuspendedReview: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case curriculumTopic, curriculumCompleted, reviewQuestionCount, nextAction, levels
+        case preferredTopic = "homeTopic"
+        case suspendedTopicIds, hasSuspendedReview
+    }
+
+    var reviewWork: StudyNextAction? {
+        guard let action = nextAction, action.kind != .startTopic else { return nil }
+        if let pending = action.pendingResults {
+            return pending.topic == nil ? action : nil
+        }
+        return action.topic == nil ? action : nil
+    }
 
     var homeTopic: StudyTopic? {
+        if let pending = nextAction?.pendingResults, let topic = pending.topic { return topic }
+        if let preferredTopic { return preferredTopic }
+        if reviewWork != nil { return curriculumTopic ?? nextAction?.topic }
         if let pending = nextAction?.pendingResults { return pending.topic }
         if let nextAction { return nextAction.topic }
         return reviewQuestionCount > 0 ? nil : curriculumTopic

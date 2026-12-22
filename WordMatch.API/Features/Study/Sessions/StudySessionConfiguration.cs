@@ -12,6 +12,12 @@ public sealed class StudySessionConfiguration : IEntityTypeConfiguration<StudySe
         builder.Property(item => item.Status).HasConversion<string>();
         builder.Property(item => item.OwnerDeviceId).HasMaxLength(32);
         builder.HasIndex(item => item.UserId).IsUnique().HasFilter("\"Status\" = 'Active'");
+        builder.HasIndex(item => new { item.UserId, item.CurriculumTopicId })
+            .IsUnique()
+            .HasFilter("\"Mode\" = 'Topic' AND \"Status\" IN ('Active', 'Suspended')");
+        builder.HasIndex(item => new { item.UserId, item.Mode })
+            .IsUnique()
+            .HasFilter("\"Mode\" = 'Review' AND \"Status\" IN ('Active', 'Suspended')");
         builder
             .HasIndex(item => new { item.UserId, item.ContinuationReservedAtUtc })
             .HasFilter("\"ContinuationReservedAtUtc\" IS NOT NULL");

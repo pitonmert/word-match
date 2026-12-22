@@ -13,15 +13,6 @@ import {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogClose,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -50,9 +41,6 @@ export default function StudyHomePage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [isTopicPickerOpen, setTopicPickerOpen] = useState(false);
-  const [replacementTopicId, setReplacementTopicId] = useState<number | null>(
-    null,
-  );
   const [selectedTopicId, setSelectedTopicId] = useState<number | null>(null);
   const overview = useQuery({
     queryKey: studyOverviewQueryKey,
@@ -62,7 +50,6 @@ export default function StudyHomePage() {
     session: Awaited<ReturnType<typeof startStudySession>>,
   ) => {
     setTopicPickerOpen(false);
-    setReplacementTopicId(null);
     void queryClient.invalidateQueries({ queryKey: studyOverviewQueryKey });
     navigate(`/session/${session.sessionId}`, { state: { session } });
   };
@@ -97,20 +84,30 @@ export default function StudyHomePage() {
       ? null
       : (topics.find((topic) => topic.id === selectedTopicId) ?? null);
   const resume = nextAction?.kind === "Resume" ? nextAction : null;
-  const reviewOnly = nextAction === null && reviewQuestionCount > 0;
-  const homeTopic = nextAction?.pendingResults
-    ? nextAction.pendingResults.topic
-    : nextAction?.kind === "Resume"
-      ? nextAction.topic
-      : (nextAction?.topic ?? (reviewOnly ? null : curriculumTopic));
+  const savedReview = overview.data.hasSuspendedReview === true;
+  const activeReview =
+    resume !== null &&
+    (resume.pendingResults
+      ? resume.pendingResults.topic === null
+      : resume.topic === null);
+  const reviewOnly =
+    nextAction === null && (reviewQuestionCount > 0 || savedReview);
+  const homeTopic =
+    nextAction?.pendingResults?.topic ??
+    overview.data.homeTopic ??
+    nextAction?.topic ??
+    (reviewOnly ? null : curriculumTopic);
   const actionTopic = selectedTopic ?? homeTopic;
   const canStartReview =
-    reviewOnly && (selectedTopic === null || selectedTopic.isCompleted);
-  const offersReview =
-    reviewQuestionCount > 0 &&
-    (nextAction === null || nextAction.kind === "StartTopic");
+    actionTopic === null && (reviewOnly || savedReview || activeReview);
+  const offersReview = reviewQuestionCount > 0 || savedReview || activeReview;
   const isResuming =
-    resume !== null && (!selectedTopic || selectedTopic.id === homeTopic?.id);
+    resume !== null &&
+    !activeReview &&
+    (resume.pendingResults?.topic?.id ?? resume.topic?.id) === actionTopic?.id;
+  const isSavedTopic =
+    actionTopic !== null &&
+    overview.data.suspendedTopicIds?.includes(actionTopic.id) === true;
   const actionTopicIndex = actionTopic
     ? topics.findIndex((topic) => topic.id === actionTopic.id)
     : -1;
@@ -139,34 +136,35 @@ export default function StudyHomePage() {
     setTopicPickerOpen(false);
   };
 
+  const beginReview = () => {
+    if (activeReview && resume?.sessionId) {
+      resumeSession.mutate(resume.sessionId);
+    } else {
+      startSession.mutate({ mode: "Review" });
+    }
+  };
+
   const beginSelectedTopic = () => {
     if (isResuming && resume?.sessionId) {
       resumeSession.mutate(resume.sessionId);
       return;
     }
     if (canStartReview) {
-      startSession.mutate({ mode: "Review" });
+      beginReview();
       return;
     }
-    if (selectedTopic === null) {
+    if (
+      selectedTopic === null &&
+      !activeReview &&
+      !isSavedTopic &&
+      (!overview.data.homeTopic || nextAction?.topic?.id === actionTopic?.id)
+    ) {
       continueSession.mutate();
       return;
     }
-
-    if (resume && !resume.pendingResults && !isResuming) {
-      setReplacementTopicId(selectedTopic.id);
-      return;
+    if (actionTopic) {
+      startSession.mutate({ mode: "Topic", curriculumTopicId: actionTopic.id });
     }
-
-    if (isResuming) {
-      continueSession.mutate();
-      return;
-    }
-
-    startSession.mutate({
-      mode: "Topic",
-      curriculumTopicId: selectedTopic.id,
-    });
   };
 
   return (
@@ -238,9 +236,10 @@ export default function StudyHomePage() {
                 isPending={takeOverSession.isPending}
                 onTakeOver={() => takeOverSession.mutate()}
               />
-            ) : nextAction ||
+            ) : isResuming ||
               canStartReview ||
-              (selectedTopic && !selectedTopic.isCompleted) ? (
+              isSavedTopic ||
+              (actionTopic && !actionTopic.isCompleted) ? (
               <Button
                 className="justify-center"
                 disabled={isPending}
@@ -256,8 +255,14 @@ export default function StudyHomePage() {
                       ? "Sonuçları gör"
                       : "Devam et"
                     : canStartReview
-                      ? "Pekiştir"
-                      : "Başla"}
+                      ? activeReview && resume?.pendingResults
+                        ? "Sonuçları gör"
+                        : activeReview || savedReview
+                          ? "Devam et"
+                          : "Pekiştir"
+                      : isSavedTopic
+                        ? "Devam et"
+                        : "Başla"}
               </Button>
             ) : null}
           </div>
@@ -267,12 +272,12 @@ export default function StudyHomePage() {
               <p className="type-body text-muted-foreground">
                 Daha önce çalıştığın kelimeleri hatırla.
               </p>
-              <Button
-                disabled={isPending}
-                type="button"
-                onClick={() => startSession.mutate({ mode: "Review" })}
-              >
-                Pekiştir
+              <Button disabled={isPending} type="button" onClick={beginReview}>
+                {activeReview && resume?.pendingResults
+                  ? "Sonuçları gör"
+                  : activeReview || savedReview
+                    ? "Devam et"
+                    : "Pekiştir"}
               </Button>
             </Card>
           ) : null}
@@ -291,63 +296,8 @@ export default function StudyHomePage() {
             />
           </DialogContent>
         </Dialog>
-
-        <TopicReplacementConfirmation
-          isPending={startSession.isPending}
-          open={replacementTopicId !== null}
-          onCancel={() => setReplacementTopicId(null)}
-          onConfirm={() => {
-            if (replacementTopicId === null) return;
-            startSession.mutate({
-              mode: "Topic",
-              curriculumTopicId: replacementTopicId,
-              replaceActiveSession: true,
-            });
-          }}
-        />
       </div>
     </main>
-  );
-}
-
-function TopicReplacementConfirmation({
-  isPending,
-  open,
-  onCancel,
-  onConfirm,
-}: {
-  isPending: boolean;
-  open: boolean;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  return (
-    <AlertDialog
-      open={open}
-      onOpenChange={(nextOpen) => !nextOpen && onCancel()}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Çalışma değiştirilsin mi?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Devam eden çalışma kapanacak. Cevapladığın sorular ve ilerlemen
-            korunur.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogClose
-            render={
-              <Button disabled={isPending} type="button" variant="outline">
-                Vazgeç
-              </Button>
-            }
-          />
-          <Button disabled={isPending} type="button" onClick={onConfirm}>
-            {isPending ? "Açılıyor..." : "Konuya geç"}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
   );
 }
 

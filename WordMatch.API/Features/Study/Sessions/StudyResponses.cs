@@ -36,7 +36,10 @@ public sealed record StudyOverviewResponse(
     bool CurriculumCompleted,
     int ReviewQuestionCount,
     StudyNextActionResponse? NextAction,
-    IReadOnlyList<StudyLevelResponse> Levels
+    IReadOnlyList<StudyLevelResponse> Levels,
+    StudyTopicResponse? HomeTopic = null,
+    IReadOnlyList<int>? SuspendedTopicIds = null,
+    bool HasSuspendedReview = false
 );
 
 public sealed record StudyQuestionResponse(

@@ -1,6 +1,7 @@
 """Loopback-only API fixture for the iPhone UI tests."""
 
 import json
+from copy import deepcopy
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from time import time
@@ -43,6 +44,9 @@ class StudyFixture:
         self.release_requests = 0
         self.missed_read = False
         self.unavailable = False
+        self.review_availability = None
+        self.suspended = {}
+        self.last_topic = self.topic
         self.answers_offline = scenario in ("queued", "end-retry")
         self.last_receipt = None
         self.reports = {}
@@ -80,6 +84,28 @@ class StudyFixture:
         self.word_ids = [1, 1, 2] if self.scenario == "mixed" and mode == "Topic" else list(range(1, len(self.questions) + 1))
         self.introductions = [True, True, False] if self.scenario == "mixed" and mode == "Topic" else [mode != "Review"] * len(self.questions)
 
+    def switch(self, mode, topic=None):
+        key = (mode, topic["id"] if topic else None)
+        current_key = (self.mode, self.topic["id"] if self.mode == "Topic" else None)
+        if current_key == key and not self.completed:
+            return 200
+        fields = ("mode", "topic", "session_id", "completed", "results", "questions",
+                  "first_round_count", "word_ids", "introductions", "last_receipt")
+        if self.mode and not self.completed:
+            self.suspended[current_key] = {field: deepcopy(getattr(self, field)) for field in fields}
+        saved = self.suspended.pop(key, None)
+        if saved:
+            for field, value in saved.items():
+                setattr(self, field, value)
+        else:
+            if topic:
+                self.topic = topic
+            self.start(mode)
+            self.last_receipt = None
+        if mode == "Topic":
+            self.last_topic = self.topic
+        return 200 if saved else 201
+
     def overview(self):
         action = None
         if self.mode:
@@ -102,8 +128,12 @@ class StudyFixture:
         return {
             "curriculumTopic": (self.topic if self.scenario == "late-topic" else TOPIC) if self.next_work == "Topic" else None,
             "curriculumCompleted": self.next_work != "Topic",
-            "reviewQuestionCount": int(self.next_work == "Review" or (self.scenario == "separate" and self.mode != "Review")),
+            "reviewQuestionCount": int(self.review_availability if self.review_availability is not None else
+                                       self.next_work == "Review" or (self.scenario == "separate" and self.mode != "Review")),
             "nextAction": action, "levels": [{"level": "A1", "topics": topics}],
+            "homeTopic": self.last_topic if self.scenario == "topics" else None,
+            "suspendedTopicIds": [topic_id for mode, topic_id in self.suspended if mode == "Topic"],
+            "hasSuspendedReview": ("Review", None) in self.suspended,
         }
 
     def question(self, index=None):
@@ -259,6 +289,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.route == "/__test/reset":
             fixture.reset(body["scenario"])
             return self.reply(204)
+        if self.route == "/__test/review-availability":
+            fixture.review_availability = body["available"] == "true"
+            return self.reply(204)
         if self.route == "/__test/owner":
             fixture.foreign = True
             return self.reply(204)
@@ -311,14 +344,14 @@ class Handler(BaseHTTPRequestHandler):
             fixture.start("Topic")
             self.reply(201, fixture.snapshot())
         elif path == root and body.get("mode") == "Topic" and fixture.scenario == "topics":
-            if fixture.mode and not body.get("replaceActiveSession"):
-                return self.reply(409)
-            fixture.topic = next(topic for topic in (TOPIC, NEXT_TOPIC, THIRD_TOPIC) if topic["id"] == body["curriculumTopicId"])
-            fixture.start("Topic")
-            self.reply(201, fixture.snapshot())
+            topic = next(topic for topic in (TOPIC, NEXT_TOPIC, THIRD_TOPIC) if topic["id"] == body["curriculumTopicId"])
+            status = fixture.switch("Topic", topic)
+            self.reply(status, fixture.snapshot())
+        elif path == root and body.get("mode") == "Review" and fixture.scenario == "topics":
+            self.reply(fixture.switch("Review"), fixture.snapshot())
         elif path == root and body.get("mode") == "Review" and not fixture.mode and (fixture.next_work == "Review" or fixture.scenario == "separate"):
             fixture.start("Review")
-            fixture.next_work = None
+            fixture.next_work = "Topic" if fixture.scenario == "separate" else None
             self.reply(201, fixture.snapshot())
         elif path == f"{current}/answers" and fixture.mode:
             self.reply(*fixture.answer(body))
@@ -339,7 +372,7 @@ class Handler(BaseHTTPRequestHandler):
         elif path == f"{current}/continue" and fixture.mode and fixture.completed:
             mode = parse_qs(urlsplit(self.path).query).get("nextMode", ["Review"])[0] if fixture.scenario == "separate" else "Review"
             fixture.start(mode)
-            fixture.next_work = None
+            fixture.next_work = "Topic" if fixture.scenario == "separate" else None
             if fixture.scenario == "study":
                 self.reply(503)
             else:
@@ -359,7 +392,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(503)
         fixture.release_requests += 1
         fixture.mode = None
-        fixture.next_work = "Review" if fixture.scenario == "restore" else None
+        fixture.next_work = "Review" if fixture.scenario == "restore" else "Topic" if fixture.scenario == "separate" else None
+        if fixture.scenario == "separate":
+            fixture.review_availability = False
         self.reply(503 if fixture.scenario == "restore" else 204)
 
     def validate_token(self):

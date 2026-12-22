@@ -33,6 +33,21 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.6.0](https://github.com/pitonmert/word-match/releases/tag/v0.6.0) - 2026-12-22
+
+### Added
+
+- Preserve unfinished topic and reinforcement sessions independently across web and iPhone.
+- Return to the last practiced topic from the iPhone topic carousel.
+
+### Changed
+
+- Switch topics without ending the previous session or requesting confirmation.
+- Resume reinforcement from a dedicated expandable iPhone tab.
+- Keep topic cards centered, with consistent spacing on smaller iPhones.
+- Keep correct-answer transitions stable and refine practice labels on iPhone.
+- Preserve answer synchronization and device ownership when switching sessions.
+
 ## [v0.5.2](https://github.com/pitonmert/word-match/releases/tag/v0.5.2) - 2026-12-20
 
 ### Added

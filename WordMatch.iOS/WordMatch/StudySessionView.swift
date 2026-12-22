@@ -140,7 +140,7 @@ struct StudySessionView: View {
     private var showsSessionAccessory: Bool {
         if model.isShowingResults { return model.session.summary.canReview || model.session.summary.canStartTopic }
         return isDisplayingWrittenQuestion && !dynamicTypeSize.isAccessibilitySize
-            && model.feedback == nil && !model.operationInProgress
+            && (model.feedback == nil || automaticAdvanceKey != nil) && !model.operationInProgress
     }
 
     @ViewBuilder
@@ -218,7 +218,9 @@ struct StudySessionView: View {
                 } else if feedback.correctIndex == nil {
                     correctAnswer(feedback.correctAnswer)
                 }
-            } else if question.kind == .written && dynamicTypeSize.isAccessibilitySize {
+            }
+            if question.kind == .written && dynamicTypeSize.isAccessibilitySize
+                && (model.feedback == nil || automaticAdvanceKey != nil) {
                 writingSecondaryActions(question)
                     .padding(.top, 6)
             }
@@ -263,7 +265,7 @@ struct StudySessionView: View {
         let tint = isRetry ? MatchTheme.warning : isReview ? MatchTheme.reinforcement : MatchTheme.muted
         let total = isRetry ? max(0, progress.totalCount - firstRoundTotal) : firstRoundTotal
         let answered = isRetry ? max(0, progress.answeredCount - firstRoundTotal) : min(progress.answeredCount, firstRoundTotal)
-        let stage = isRetry ? "Yeniden dene" : isReview ? "Pekiştirme" : "Yeni kelime"
+        let stage = isRetry ? "Yeniden dene" : isReview ? "Pekiştirme" : "Pratik"
         return HStack(spacing: 12) {
             Button(action: model.close) {
                 Image(systemName: "xmark")
@@ -481,14 +483,14 @@ struct StudySessionView: View {
             HStack(spacing: 28) { writingActions(question, isVisible: isVisible) }
             VStack(spacing: 10) { writingActions(question, isVisible: isVisible) }
         }
-        .disabled(model.isBlocked)
+        .disabled(model.isBlocked || automaticAdvanceKey != nil)
     }
 
     @ViewBuilder
     private func writingActions(_ question: StudyQuestion, isVisible: Bool) -> some View {
         revealButton(question, isVisible: isVisible)
         if question.dimension == .writtenRecall, model.session.firstRoundQuestionCount == nil {
-            secondaryButton("Şimdi yazamam", symbol: "clock", isVisible: isVisible, muted: true) {
+            secondaryButton("Şimdi yazamam", symbol: "clock", isVisible: isVisible && model.feedback == nil, muted: true) {
                 restoreFocusAfterDeferral = isWriting
                 isWriting = false
                 isConfirmingDeferral = true
@@ -534,6 +536,8 @@ struct StudySessionView: View {
         secondaryButton("Cevabı göster", symbol: "eye", isVisible: isVisible) {
             model.submit(question)
         }
+        .disabled(model.isBlocked || automaticAdvanceKey != nil)
+        .opacity(automaticAdvanceKey != nil ? 0.45 : 1)
     }
 
     @ViewBuilder
@@ -569,36 +573,44 @@ struct StudySessionView: View {
                     Text("Sonraki soru").hidden()
                     Text("Bitir").hidden()
                     Text("Tekrar dene").hidden()
-                    Text(model.feedback == nil ? "Cevabı gönder" : feedbackActionTitle)
+                    Text(model.feedback == nil || automaticAdvanceKey != nil ? "Cevabı gönder" : feedbackActionTitle)
                 }
             }
             .buttonStyle(PrimaryButtonStyle(isBusy: model.operationInProgress))
+            .accessibilityLabel(Text(model.feedback == nil || automaticAdvanceKey != nil ? "Cevabı gönder" : feedbackActionTitle))
             .accessibilityValue(model.operationInProgress ? Text("Çalışma güncelleniyor…") : Text(""))
-            .disabled(model.isBlocked || (model.feedback == nil && model.trimmedDraft.isEmpty))
+            .disabled(model.isBlocked || automaticAdvanceKey != nil || (model.feedback == nil && model.trimmedDraft.isEmpty))
         } else if let question = model.displayedQuestion {
             ZStack {
                 revealButton(question)
-                    .visibleInLayout(!model.operationInProgress && model.feedback == nil)
+                    .visibleInLayout(!model.operationInProgress && (model.feedback == nil || automaticAdvanceKey != nil))
                     .disabled(model.needsSync)
-                Button {
-                    model.advance()
-                } label: {
-                    ZStack {
-                        Text("Sonraki soru").hidden()
-                        Text("Bitir").hidden()
-                        Text("Tekrar dene").hidden()
-                        Text(feedbackActionTitle)
+                if automaticAdvanceKey == nil && (model.operationInProgress || model.feedback != nil) {
+                    Button(action: model.advance) {
+                        feedbackButtonLabel
                     }
+                    .buttonStyle(PrimaryButtonStyle(isBusy: model.operationInProgress))
+                    .accessibilityLabel(Text(model.operationInProgress ? "Çalışma güncelleniyor…" : feedbackActionTitle))
+                    .disabled(model.isBlocked)
+                } else {
+                    PrimaryButtonStyle.labelLayout(feedbackButtonLabel)
+                        .hidden()
+                        .accessibilityHidden(true)
                 }
-                .buttonStyle(PrimaryButtonStyle(isBusy: model.operationInProgress))
-                .accessibilityValue(model.operationInProgress ? Text("Çalışma güncelleniyor…") : Text(""))
-                .visibleInLayout(model.operationInProgress || model.feedback != nil)
-                .disabled(model.isBlocked)
             }
         } else {
             Button("Ana ekrana dön", action: model.close)
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.operationInProgress)
+        }
+    }
+
+    private var feedbackButtonLabel: some View {
+        ZStack {
+            Text("Sonraki soru").hidden()
+            Text("Bitir").hidden()
+            Text("Tekrar dene").hidden()
+            Text(feedbackActionTitle)
         }
     }
 
@@ -634,14 +646,14 @@ struct StudySessionView: View {
                                 .accessibilityIdentifier("study.results.review")
                         }
                         if model.session.summary.canStartTopic {
-                            Button("Devam et") { model.continueStudy() }
+                            Button("Pratiğe devam et") { model.continueStudy() }
                                 .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canReview))
                                 .accessibilityIdentifier("study.results.continue")
                         }
                     }
                     .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
                 } else {
-                    PrimaryButtonStyle.labelLayout(Text("Devam et")).hidden()
+                    PrimaryButtonStyle.labelLayout(Text("Pratiğe devam et")).hidden()
                 }
             }
             .padding(.bottom, 4)

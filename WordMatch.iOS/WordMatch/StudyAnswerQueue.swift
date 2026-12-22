@@ -144,6 +144,14 @@ final class StudyAnswerQueue {
         }
     }
 
+    func discardConflictedAnswers() throws {
+        guard issue == .conflict, var checkpoint else { return }
+        pause()
+        checkpoint.pending.removeAll()
+        try save(checkpoint)
+        issue = nil
+    }
+
     func pause() {
         isPaused = true
         worker?.cancel()

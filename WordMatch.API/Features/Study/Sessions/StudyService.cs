@@ -92,6 +92,24 @@ public sealed class StudyService(
                 .OrderByDescending(item => item.ContinuationReservedAtUtc)
                 .FirstOrDefaultAsync(cancellationToken)
             : null;
+        var suspended = await db.StudySessions.AsNoTracking()
+            .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended)
+            .Select(item => new { item.Mode, item.CurriculumTopicId })
+            .ToListAsync(cancellationToken);
+        var latestTopicId = await db.StudySessions.AsNoTracking()
+            .Where(item => item.UserId == userId && item.Mode == StudySessionMode.Topic
+                && item.Status != StudySessionStatus.Abandoned)
+            .OrderByDescending(item => item.LastActivityAtUtc)
+            .ThenByDescending(item => item.StartedAtUtc)
+            .Select(item => item.CurriculumTopicId)
+            .FirstOrDefaultAsync(cancellationToken);
+        var preferredTopicId = activeSession?.Mode == StudySessionMode.Topic
+            ? activeSession.CurriculumTopicId : latestTopicId;
+        var homeTopic = activeTopics.FirstOrDefault(item => item.Id == preferredTopicId
+            && (item.Words.Any(word => !completedWordIds.Contains(word.WordId))
+                || suspended.Any(work => work.CurriculumTopicId == item.Id)
+                || activeSession?.CurriculumTopicId == item.Id)) ?? curriculumTopic;
+
         var session = activeSession ?? continuationReservation;
         var isSessionAvailable =
             session is not null && IsSessionAvailableToDevice(session, deviceId);
@@ -147,7 +165,11 @@ public sealed class StudyService(
                         .Select(item => ToTopicResponse(item, completedWordIds, recognitionWordIds))
                         .ToList()
                 ))
-                .ToList()
+                .ToList(),
+            homeTopic is null ? null : ToTopicResponse(homeTopic, completedWordIds, recognitionWordIds),
+            suspended.Where(item => item.CurriculumTopicId.HasValue)
+                .Select(item => item.CurriculumTopicId!.Value).ToList(),
+            suspended.Any(item => item.Mode == StudySessionMode.Review)
         );
     }
 
@@ -157,6 +179,13 @@ public sealed class StudyService(
         CancellationToken cancellationToken
     )
     {
+        if (WantsSeparateReview || request.ReplaceActiveSession)
+        {
+            if (request.Mode == StudySessionMode.Review && request.CurriculumTopicId is not null)
+                throw new StudyValidationException("Pekiştirme konu seçimi kabul etmez.");
+            return await SwitchWorkAsync(userId, request.Mode, request.CurriculumTopicId, null, cancellationToken);
+        }
+
         var deviceId = GetCurrentDeviceId();
         if (request.Mode == StudySessionMode.Review && request.CurriculumTopicId is not null)
             throw new StudyValidationException("Tekrar oturumu konu seçimi kabul etmez.");
@@ -263,11 +292,156 @@ public sealed class StudyService(
         return await SaveNewSessionAsync(userId, deviceId, session, cancellationToken);
     }
 
+    private async Task<StartStudySessionResult> SwitchWorkAsync(
+        string userId,
+        StudySessionMode mode,
+        int? topicId,
+        Guid? completedSessionId,
+        CancellationToken cancellationToken
+    )
+    {
+        var deviceId = GetCurrentDeviceId();
+        Guid resultId;
+        bool isCreated;
+        await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
+        {
+            // Serialize switches, including the case where no active session exists yet.
+            await db.Database.SqlQuery<int>(
+                $"""SELECT 1 AS "Value" FROM "AspNetUsers" WHERE "Id" = {userId} FOR NO KEY UPDATE"""
+            ).ToListAsync(cancellationToken);
+            var activeId = await db.StudySessions.AsNoTracking()
+                .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Active)
+                .Select(item => (Guid?)item.Id).SingleOrDefaultAsync(cancellationToken);
+            if (activeId is { } id)
+                await LockSessionAsync(userId, id, cancellationToken);
+            var active = await db.StudySessions.SingleOrDefaultAsync(
+                item => item.UserId == userId && item.Status == StudySessionStatus.Active,
+                cancellationToken);
+            await EnsureActiveSessionIsOwnedAsync(active, deviceId, cancellationToken);
+
+            if (completedSessionId is { } sourceId)
+            {
+                var source = await LoadContinuationReservationAsync(userId, sourceId, cancellationToken)
+                    ?? throw new StudyNotFoundException();
+                await EnsureContinuationReservationIsOwnedAsync(source, deviceId, cancellationToken);
+                if (active is not null)
+                    throw new StudyConflictException("Devam eden bir çalışma zaten açık.");
+                topicId ??= mode == StudySessionMode.Topic
+                    ? source.CurriculumTopicId ?? source.ReturnToCurriculumTopicId : null;
+            }
+
+            var topics = await LoadCurriculumTopicsAsync(cancellationToken);
+            var answered = await LoadAnsweredDimensionsAsync(userId, cancellationToken);
+            var now = timeProvider.GetUtcNow();
+            var deferred = await LoadPausedDimensionsAsync(userId, now, cancellationToken);
+            var suspended = await db.StudySessions
+                .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended)
+                .ToListAsync(cancellationToken);
+            CurriculumTopic? target = null;
+            if (mode == StudySessionMode.Topic)
+            {
+                var activeTopics = topics.Where(item => item.Status == CurriculumTopicStatus.Active).ToList();
+                var explicitTopic = topicId is not null && completedSessionId is null;
+                if (explicitTopic)
+                {
+                    target = ResolveExplicitTopic(activeTopics, topicId);
+                }
+                else
+                {
+                    if (topicId is null)
+                    {
+                        topicId = active?.Mode == StudySessionMode.Topic
+                            ? active.CurriculumTopicId
+                            : await db.StudySessions.AsNoTracking()
+                                .Where(item => item.UserId == userId && item.Mode == StudySessionMode.Topic
+                                    && item.Status != StudySessionStatus.Abandoned)
+                                .OrderByDescending(item => item.LastActivityAtUtc)
+                                .ThenByDescending(item => item.StartedAtUtc)
+                                .Select(item => item.CurriculumTopicId).FirstOrDefaultAsync(cancellationToken);
+                    }
+                    target = activeTopics.FirstOrDefault(item => item.Id == topicId);
+                    if (target is null || !IsTopicPlannable(target, answered, deferred)
+                        && active?.CurriculumTopicId != target.Id
+                        && !suspended.Any(item => item.CurriculumTopicId == target.Id))
+                    {
+                        target = FindCurrentPlannableTopic(activeTopics, answered, deferred)
+                            ?? activeTopics.FirstOrDefault(item =>
+                                suspended.Any(work => work.CurriculumTopicId == item.Id));
+                    }
+                }
+                if (target is null)
+                    throw new StudyConflictException("Şu an çalışılabilecek konu yok.");
+            }
+
+            if (active is not null && active.Mode == mode && active.CurriculumTopicId == target?.Id)
+            {
+                resultId = active.Id;
+                isCreated = false;
+            }
+            else
+            {
+                var saved = suspended.SingleOrDefault(item => item.Mode == mode
+                    && item.CurriculumTopicId == target?.Id);
+                if (saved is null)
+                {
+                    var plan = await CreatePlanAsync(userId, mode, target, topics, answered, deferred,
+                        new HashSet<StudyQuestionKey>(),
+                        mode == StudySessionMode.Review ? StudyPlanner.ReviewSessionSize : int.MaxValue,
+                        now, cancellationToken);
+                    if (plan.Count == 0)
+                        throw new StudyConflictException("Şu an çalışılabilecek soru yok.");
+                    saved = new StudySession
+                    {
+                        UserId = userId, OwnerDeviceId = deviceId, Mode = mode,
+                        CurriculumTopicId = target?.Id, StartedAtUtc = now, LastActivityAtUtc = now,
+                    };
+                    AppendQuestions(saved, plan, await LoadAllWordsAsync(cancellationToken), 0);
+                    if (WantsEndOfSessionRetry)
+                        saved.FirstRoundQuestionCount = saved.Questions.Count;
+                    isCreated = true;
+                }
+                else
+                {
+                    isCreated = false;
+                }
+
+                if (active is not null)
+                {
+                    active.Status = StudySessionStatus.Suspended;
+                    active.LastActivityAtUtc = NextActivity(active.LastActivityAtUtc, now);
+                    // Free the single-active index before promoting the saved session.
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                else
+                {
+                    _ = await ReleaseOwnContinuationReservationAsync(userId, deviceId, cancellationToken);
+                }
+
+                if (isCreated)
+                    db.StudySessions.Add(saved);
+                else
+                {
+                    saved.Status = StudySessionStatus.Active;
+                    saved.OwnerDeviceId = deviceId;
+                    saved.LastActivityAtUtc = NextActivity(saved.LastActivityAtUtc, now);
+                }
+                resultId = saved.Id;
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            await transaction.CommitAsync(cancellationToken);
+        }
+        db.ChangeTracker.Clear();
+        return new StartStudySessionResult(isCreated, await GetAsync(userId, resultId, cancellationToken));
+    }
+
     public async Task<StartStudySessionResult> ContinueAsync(
         string userId,
         CancellationToken cancellationToken
     )
     {
+        if (WantsSeparateReview)
+            return await SwitchWorkAsync(userId, StudySessionMode.Topic, null, null, cancellationToken);
+
         var deviceId = GetCurrentDeviceId();
         var activeSession = await db.StudySessions.SingleOrDefaultAsync(
             item => item.UserId == userId && item.Status == StudySessionStatus.Active,
@@ -304,6 +478,10 @@ public sealed class StudyService(
         CancellationToken cancellationToken
     )
     {
+        if (WantsSeparateReview)
+            return await SwitchWorkAsync(userId, WantsReviewContinuation ? StudySessionMode.Review : StudySessionMode.Topic,
+                null, sessionId, cancellationToken);
+
         var deviceId = GetCurrentDeviceId();
         var sourceSession = await LoadContinuationReservationAsync(
             userId,
@@ -549,6 +727,8 @@ public sealed class StudyService(
         );
         if (session.Status == StudySessionStatus.Abandoned)
             throw new StudyNotFoundException();
+        if (session.Status == StudySessionStatus.Suspended)
+            throw new StudyConflictException("Çalışma başka bir konuya geçildiği için bekliyor.", SessionChangedCode);
 
         var response = await ToResponseAsync(userId, session, cancellationToken);
         if (transaction is not null)
@@ -1554,6 +1734,16 @@ public sealed class StudyService(
                 )
                 || FindCurrentPlannableTopic(topics, answeredDimensions, pausedDimensions)
                     is not null;
+            if (WantsSeparateReview)
+            {
+                var suspendedWork = await db.StudySessions.AsNoTracking()
+                    .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Suspended)
+                    .Select(item => new { item.Mode, Remaining = item.Questions.Count(question => question.Outcome == null) })
+                    .ToListAsync(cancellationToken);
+                canContinueTopic |= suspendedWork.Any(item => item.Mode == StudySessionMode.Topic);
+                reviewQuestionCount = Math.Max(reviewQuestionCount,
+                    suspendedWork.Where(item => item.Mode == StudySessionMode.Review).Sum(item => item.Remaining));
+            }
             canContinue = reviewQuestionCount > 0 || canContinueTopic;
         }
 

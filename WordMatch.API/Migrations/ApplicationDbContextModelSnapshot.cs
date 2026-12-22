@@ -401,13 +401,21 @@ namespace WordMatch.API.Migrations
                     b.HasIndex("UserId", "ContinuationReservedAtUtc")
                         .HasFilter("\"ContinuationReservedAtUtc\" IS NOT NULL");
 
+                    b.HasIndex("UserId", "CurriculumTopicId")
+                        .IsUnique()
+                        .HasFilter("\"Mode\" = 'Topic' AND \"Status\" IN ('Active', 'Suspended')");
+
+                    b.HasIndex("UserId", "Mode")
+                        .IsUnique()
+                        .HasFilter("\"Mode\" = 'Review' AND \"Status\" IN ('Active', 'Suspended')");
+
                     b.ToTable("StudySessions", null, t =>
                         {
                             t.HasCheckConstraint("CK_StudySessions_Mode", "\"Mode\" IN ('Topic', 'Review')");
 
                             t.HasCheckConstraint("CK_StudySessions_ModeSelection", "(\"Mode\" = 'Topic' AND \"CurriculumTopicId\" IS NOT NULL) OR (\"Mode\" = 'Review' AND \"CurriculumTopicId\" IS NULL)");
 
-                            t.HasCheckConstraint("CK_StudySessions_Status", "\"Status\" IN ('Active', 'Completed', 'Abandoned')");
+                            t.HasCheckConstraint("CK_StudySessions_Status", "\"Status\" IN ('Active', 'Suspended', 'Completed', 'Abandoned')");
                         });
                 });
 

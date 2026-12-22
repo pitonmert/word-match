@@ -14,10 +14,11 @@ struct StudyHomeView: View {
     @State private var actionError: String?
     @State private var refreshError: String?
     @State private var isConfirmingTakeover = false
+    @State private var isResolvingAnswerConflict = false
     @State private var selectedID: Int?
-    @State private var replacementID: Int?
     @State private var showsTopics = false
     @State private var showsCatalog = false
+    @State private var showsReviewPanel = false
     @State private var openedSession: StudySession?
     @State private var isRefreshing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -38,32 +39,36 @@ struct StudyHomeView: View {
     }
 
     var body: some View {
-        let padding: CGFloat = 28
-        return GeometryReader { viewport in
-            ScrollView {
-                let contentHeight = max(0, viewport.size.height - 2 * padding)
-                Group {
-                    if case .ready(let overview) = state {
-                        overviewContent(overview, viewportHeight: contentHeight, width: min(440, max(1, viewport.size.width - 40)))
-                    } else {
-                        VStack(spacing: 20) { overviewStatus }
-                            .frame(minHeight: contentHeight)
+        GeometryReader { screen in
+            let screenCenterY = screen.frame(in: .global).midY
+                + (screen.safeAreaInsets.bottom - screen.safeAreaInsets.top) / 2
+
+            VStack(spacing: 0) {
+                homeContent(screenCenterY: screenCenterY)
+                    .safeAreaInset(edge: .top, spacing: 0) { header }
+                    .accessibilityHidden(showsReviewPanel && canOfferReview)
+                    .overlay {
+                        if showsReviewPanel && canOfferReview {
+                            reviewDismissArea
+                        }
                     }
-                }
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: 440)
-                .padding(.horizontal, 20)
-                .padding(.vertical, padding)
-                .frame(maxWidth: .infinity)
+
+                reviewFooter
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .refreshable { await refresh() }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { header }
+        .onChange(of: canOfferReview) { _, available in
+            if !available { showsReviewPanel = false }
+        }
         .matchScreen()
         .task { await refresh() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { Task { await refresh() } }
+        }
+        .onChange(of: answerQueue.hasPendingAnswers) { _, pending in
+            if !pending, case .ready(let overview) = state,
+               overview.reviewWork?.pendingResults != nil {
+                Task { await refresh() }
+            }
         }
         .onChange(of: answerQueue.issue) { _, issue in
             if issue == .signedOut { expireSession() }
@@ -75,16 +80,21 @@ struct StudyHomeView: View {
         } message: {
             Text("İlerlemen korunur.")
         }
+        .alert("Cevaplar eşitlenemedi", isPresented: $isResolvingAnswerConflict) {
+            Button("Vazgeç", role: .cancel) {}
+            Button("Sunucudan devam et", role: .destructive) {
+                do {
+                    try answerQueue.discardConflictedAnswers()
+                    Task { await refresh() }
+                } catch {
+                    actionError = message(for: error)
+                }
+            }
+        } message: {
+            Text("Çalışma başka bir cihazda değişti. Gönderilemeyen cevaplar silinecek.")
+        }
         .sheet(isPresented: $showsCatalog) {
             WordCatalogView(client: client, onSessionExpired: expireSession)
-        }
-        .alert("Konu değiştirilsin mi?", isPresented: Binding(
-            get: { replacementID != nil }, set: { if !$0 { replacementID = nil } }
-        ), presenting: replacementID) { id in
-            Button("Vazgeç", role: .cancel) {}
-            Button("Konuyu değiştir", role: .destructive) { startTopic(id, replacing: true) }
-        } message: { _ in
-            Text("Açık oturum sona erecek. Kaydedilen cevapların korunacak.")
         }
         .fullScreenCover(item: $openedSession, onDismiss: { Task { await refresh() } }) { session in
             StudySessionView(
@@ -98,8 +108,221 @@ struct StudyHomeView: View {
         }
     }
 
+    private func homeContent(screenCenterY: CGFloat) -> some View {
+        let padding: CGFloat = 28
+        return GeometryReader { viewport in
+            ScrollView {
+                let contentHeight = max(0, viewport.size.height - padding)
+                let cardCenterY = screenCenterY - viewport.frame(in: .global).minY - padding
+                Group {
+                    if case .ready(let overview) = state {
+                        overviewContent(overview, viewportHeight: contentHeight, cardCenterY: cardCenterY,
+                                        width: min(440, max(1, viewport.size.width - 40)))
+                    } else {
+                        VStack(spacing: 20) { overviewStatus }
+                            .frame(minHeight: contentHeight)
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 440)
+                .padding(.horizontal, 20)
+                .padding(.top, padding)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .refreshable { await refresh() }
+        }
+        .clipped()
+    }
+
     private var isBusy: Bool {
         isRefreshing || isOpeningSession || isSigningOut
+    }
+
+    private enum ReviewAction: CaseIterable, Hashable {
+        case start, resume, takeOver, sync, refresh
+
+        var title: String {
+            switch self {
+            case .start: "Pekiştir"
+            case .resume: "Devam et"
+            case .takeOver: "Bu cihazdan devam et"
+            case .sync: "Cevapları eşitle"
+            case .refresh: "Yeniden dene"
+            }
+        }
+
+        var prompt: String {
+            switch self {
+            case .start: "Daha önce çalıştığın kelimeleri pekiştirmek ister misin?"
+            case .resume: "Pekiştirmeye kaldığın yerden devam et."
+            case .takeOver: "Pekiştirme başka bir cihazda açık."
+            case .sync: "Cevapların eşitlenince pekiştirmeye devam edebilirsin."
+            case .refresh: "Pekiştirme durumu yenilenemedi."
+            }
+        }
+    }
+
+    private var reviewAction: ReviewAction? {
+        guard case .ready(let overview) = state, openedSession == nil else { return nil }
+        if let work = overview.reviewWork {
+            if work.kind == .unavailable { return .takeOver }
+            if work.pendingResults != nil {
+                return answerQueue.hasPendingAnswers ? .sync : .refresh
+            }
+            return work.sessionId == nil ? .refresh : .resume
+        }
+        guard overview.reviewQuestionCount > 0 || overview.hasSuspendedReview == true else { return nil }
+        if overview.nextAction?.kind == .unavailable { return .takeOver }
+        if answerQueue.hasPendingAnswers { return .sync }
+        return overview.hasSuspendedReview == true ? .resume : .start
+    }
+
+    private var canOfferReview: Bool { reviewAction != nil }
+
+    private func performReviewAction(_ action: ReviewAction) {
+        toggleReviewPanel(false)
+        switch action {
+        case .start:
+            guard canSwitchWork() else { return }
+            openSession { try await client.startReview() }
+        case .resume:
+            if case .ready(let overview) = state, let id = overview.reviewWork?.sessionId {
+                openSession { try await client.studySession(id: id) }
+            } else if canSwitchWork() {
+                openSession { try await client.startReview() }
+            }
+        case .takeOver:
+            isConfirmingTakeover = true
+        case .sync:
+            _ = canSwitchWork()
+        case .refresh:
+            Task { await refresh() }
+        }
+    }
+
+    private func toggleReviewPanel(_ visible: Bool) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.28)) {
+            showsReviewPanel = visible
+        }
+    }
+
+    private var reviewDismissArea: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .onTapGesture { toggleReviewPanel(false) }
+            .accessibilityHidden(true)
+    }
+
+    private var reviewFooter: some View {
+        reviewPanel
+            .opacity(canOfferReview ? 1 : 0)
+            .allowsHitTesting(canOfferReview)
+            .accessibilityHidden(!canOfferReview)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.top, 12)
+            .padding(.bottom, 20)
+            .background {
+                if canOfferReview && showsReviewPanel { reviewDismissArea }
+            }
+            .background(MatchTheme.canvas)
+    }
+
+    private var reviewPanel: some View {
+        let tabWidth: CGFloat = 48
+        let panelWidth: CGFloat = 280
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 20, bottomLeadingRadius: 20)
+
+        return VStack(spacing: 16) {
+            if let action = reviewAction, showsReviewPanel {
+                if dynamicTypeSize.isAccessibilitySize {
+                    ScrollView { reviewPrompt }
+                        .scrollBounceBehavior(.basedOnSize)
+                        .accessibilityIdentifier("study.review.prompt")
+                } else {
+                    reviewPrompt
+                }
+                Button {
+                    performReviewAction(action)
+                } label: {
+                    reviewActionLabel
+                }
+                .buttonStyle(PrimaryButtonStyle())
+                .accessibilityLabel(action.title)
+                .accessibilityIdentifier("study.review.start")
+                .disabled(isBusy)
+            } else {
+                if dynamicTypeSize.isAccessibilitySize {
+                    Color.clear.accessibilityHidden(true)
+                } else {
+                    reviewPrompt.hidden()
+                        .accessibilityHidden(true)
+                }
+                PrimaryButtonStyle.labelLayout(reviewActionLabel)
+                    .hidden()
+                    .accessibilityHidden(true)
+            }
+        }
+        .padding(16)
+        .frame(width: panelWidth, height: dynamicTypeSize.isAccessibilitySize ? 232 : nil)
+        .allowsHitTesting(showsReviewPanel)
+        .accessibilityHidden(!showsReviewPanel)
+        .overlay(alignment: .trailing) {
+            if canOfferReview && !showsReviewPanel {
+                Button {
+                    toggleReviewPanel(true)
+                } label: {
+                    Text("Pekiştir")
+                        .font(.subheadline.weight(.semibold))
+                        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+                        .foregroundStyle(MatchTheme.reinforcement)
+                        .fixedSize()
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: tabWidth)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Pekiştirme seçeneklerini açar")
+                .accessibilityIdentifier("study.review.tab")
+                .disabled(isBusy)
+                .transition(.opacity)
+            }
+        }
+        .frame(width: showsReviewPanel ? panelWidth : tabWidth, alignment: .trailing)
+        .background(MatchTheme.reinforcementSurface, in: shape)
+        .overlay { shape.strokeBorder(MatchTheme.reinforcement.opacity(0.25), lineWidth: 1) }
+        .clipShape(shape)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("study.review.surface")
+        .accessibilityAddTraits(showsReviewPanel ? .isModal : [])
+        .accessibilityAction(.escape) { toggleReviewPanel(false) }
+    }
+
+    private var reviewActionLabel: some View {
+        ZStack {
+            if !dynamicTypeSize.isAccessibilitySize {
+                ForEach(ReviewAction.allCases, id: \.self) { action in
+                    Text(action.title).hidden().accessibilityHidden(true)
+                }
+            }
+            Text((reviewAction ?? .start).title)
+        }
+    }
+
+    private var reviewPrompt: some View {
+        ZStack {
+            if !dynamicTypeSize.isAccessibilitySize {
+                ForEach(ReviewAction.allCases, id: \.self) { action in
+                    Text(action.prompt).hidden().accessibilityHidden(true)
+                }
+            }
+            Text((reviewAction ?? .start).prompt)
+        }
+        .font(.subheadline)
+        .foregroundStyle(MatchTheme.reinforcement)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private var header: some View {
@@ -170,10 +393,11 @@ struct StudyHomeView: View {
         return [home] + topics
     }
 
-    private func overviewContent(_ overview: StudyOverview, viewportHeight: CGFloat, width: CGFloat) -> some View {
+    private func overviewContent(_ overview: StudyOverview, viewportHeight: CGFloat,
+                                 cardCenterY: CGFloat, width: CGFloat) -> some View {
         let action = overview.nextAction
-        let hasReview = overview.reviewQuestionCount > 0
-        let canStudy = action != nil || hasReview
+        let hasReviewWork = overview.reviewWork != nil
+        let topicAction = hasReviewWork ? nil : action
         let homeTopic = overview.homeTopic
         let topics = overview.levels.flatMap(\.topics)
         let cards = Self.cards(topics, including: homeTopic)
@@ -181,95 +405,125 @@ struct StudyHomeView: View {
             topic.id.map { ($0, topic) }
         })
         let homeID = homeTopic?.id ?? 0
-        let showSpecialCard = homeTopic == nil || (hasReview && action?.kind == .startTopic)
+        let showSpecialCard = homeTopic == nil
         let selectedTopic = selectedID.flatMap { topicsByID[$0] }
         let selectedAction = cardAction(
-            for: action, topic: selectedTopic, reviewCount: overview.reviewQuestionCount,
-            isPreview: selectedID != homeID
+            for: action, topic: selectedTopic,
+            isPreview: hasReviewWork || selectedID != homeID, hasReviewWork: hasReviewWork
         )
         let pageCount = cards.compactMap(\.id).count + (showSpecialCard ? 1 : 0)
+        let canReturnToTopic = homeTopic != nil && pageCount > 1
+        let showsReturn = canReturnToTopic && selectedID != nil && selectedID != homeID
         let sideInset: CGFloat = 40
         let cardWidth = max(1, width - 2 * sideInset)
         let reduceMotion = self.reduceMotion
+        let returnSpacing: CGFloat = 18
+        let returnSpace: CGFloat = canReturnToTopic ? returnSpacing + 44 : 0
+        let availableCardHeight = 2 * min(cardCenterY, viewportHeight - cardCenterY - returnSpace)
+        let compactCard = !dynamicTypeSize.isAccessibilitySize && availableCardHeight < 340
 
-        return CenteredContent(viewportHeight: viewportHeight, spacing: 20) {
-            VStack(spacing: 20) {
-                if pageCount > 1 && !topics.isEmpty {
-                    Button("Tüm konular", systemImage: "list.bullet") { showsTopics = true }
-                        .secondaryAction()
-                        .disabled(isBusy)
-                        .sheet(isPresented: $showsTopics) { topicList(overview.levels) }
+        return ScrollViewReader { proxy in
+            TopicHomeLayout(viewportHeight: viewportHeight, cardCenterY: cardCenterY, detailsSpacing: canReturnToTopic ? returnSpacing : 20) {
+                VStack {
+                    if pageCount > 1 && !topics.isEmpty {
+                        Button("Tüm konular", systemImage: "list.bullet") { showsTopics = true }
+                            .secondaryAction()
+                            .disabled(isBusy)
+                            .sheet(isPresented: $showsTopics) { topicList(overview.levels) }
+                    }
                 }
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            if showSpecialCard {
-                                topicCard(
-                                    id: 0, action: homeTopic == nil ? action : nil, topic: nil, reviewCount: overview.reviewQuestionCount,
-                                    emptyTitle: canStudy ? nil : overview.curriculumCompleted
-                                        ? "Tüm konular tamamlandı" : "Çalışma yok"
-                                )
-                                .frame(width: cardWidth).accessibilityHidden(selectedID != 0).id(0)
-                                .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                    Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
-                                }
-                            }
-                            ForEach(cards.compactMap(\.id), id: \.self) { id in
-                                if let item = topicsByID[id] {
-                                    topicCard(id: id, action: action, topic: item, reviewCount: overview.reviewQuestionCount,
-                                              isPreview: id != homeTopic?.id)
-                                        .frame(width: cardWidth)
-                                        .accessibilityHidden(selectedID != id)
-                                        .id(id)
-                                        .scrollTransition(.interactive, axis: .horizontal) { content, phase in
-                                            Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
-                                        }
-                                }
+                ScrollView(.horizontal) {
+                    HStack(spacing: 8) {
+                        if showSpecialCard {
+                            topicCard(
+                                id: 0, action: topicAction, topic: nil, compact: compactCard,
+                                emptyTitle: topicAction?.pendingResults != nil ? "Çalışma tamamlandı"
+                                    : topicAction != nil ? "Devam eden çalışma"
+                                    : overview.curriculumCompleted ? "Tüm konular tamamlandı" : "Çalışma yok"
+                            )
+                            .frame(width: cardWidth).accessibilityHidden(selectedID != 0).id(0)
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
                             }
                         }
-                        .scrollTargetLayout()
+                        ForEach(cards.compactMap(\.id), id: \.self) { id in
+                            if let item = topicsByID[id] {
+                                topicCard(id: id, action: action, topic: item, compact: compactCard,
+                                          isPreview: hasReviewWork || id != homeTopic?.id, hasReviewWork: hasReviewWork)
+                                    .frame(width: cardWidth)
+                                    .accessibilityHidden(selectedID != id)
+                                    .id(id)
+                                    .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                        Self.cardTransition(content, phase: phase, reduceMotion: reduceMotion)
+                                    }
+                            }
+                        }
                     }
-                    .frame(width: width)
-                    .contentMargins(.horizontal, sideInset, for: .scrollContent)
-                    .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-                    .scrollPosition(id: $selectedID, anchor: .center)
-                    .scrollIndicators(.hidden)
-                    .scrollDisabled(isBusy)
-                    .accessibilityIdentifier("study.topics")
-                    .task(id: homeID) {
-                        // Target the server-selected card after the scroll view has mounted.
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        selectedID = homeID
-                        proxy.scrollTo(homeID, anchor: .center)
-                    }
+                    .scrollTargetLayout()
                 }
-            }
-            VStack(spacing: 20) {
-                if action?.kind == .unavailable {
-                    Label("Çalışma başka bir cihazda açık", systemImage: "rectangle.on.rectangle")
-                        .font(.subheadline)
-                        .foregroundStyle(MatchTheme.muted)
+                .frame(width: width)
+                .contentMargins(.horizontal, sideInset, for: .scrollContent)
+                .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+                .scrollPosition(id: $selectedID, anchor: .center)
+                .scrollIndicators(.hidden)
+                .scrollDisabled(isBusy)
+                .accessibilityIdentifier("study.topics")
+                .task(id: homeID) {
+                    // Target the server-selected card after the scroll view has mounted.
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                    selectedID = homeID
+                    proxy.scrollTo(homeID, anchor: .center)
                 }
-                if let selectedAction, selectedAction.showsLabel {
-                    Text(selectedAction.title)
-                        .font(.subheadline)
-                        .foregroundStyle(MatchTheme.muted)
-                } else if selectedID == homeID && action?.pendingResults != nil {
-                    Text("Oturum tamamlandı")
-                        .font(.subheadline)
-                        .foregroundStyle(MatchTheme.muted)
-                }
-                if let error = actionError ?? refreshError {
-                    Text(error).foregroundStyle(MatchTheme.error)
-                }
-                if refreshError != nil {
-                    Button("Yeniden dene") { Task { await refresh() } }
-                        .secondaryAction()
+                VStack(spacing: 20) {
+                    if canReturnToTopic {
+                        Button {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
+                                selectedID = homeID
+                            }
+                        } label: {
+                            Label("Kaldığın yere dön", systemImage: "arrow.uturn.backward")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(MatchTheme.accent)
+                                .padding(.horizontal, 18)
+                                .padding(.vertical, 8)
+                                .frame(minHeight: 44)
+                                .background(MatchTheme.accent.opacity(0.12), in: Capsule())
+                                .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Kaldığın yere dön")
+                        .accessibilityIdentifier("study.returnToTopic")
+                        .opacity(showsReturn ? 1 : 0)
+                        .allowsHitTesting(showsReturn)
+                        .accessibilityHidden(!showsReturn)
                         .disabled(isBusy)
-                }
-                if answerQueue.issue == .conflict {
-                    Text("Çalışma başka bir cihazda güncellendi.").foregroundStyle(MatchTheme.muted)
+                    }
+                    if topicAction?.kind == .unavailable {
+                        Label("Çalışma başka bir cihazda açık", systemImage: "rectangle.on.rectangle")
+                            .font(.subheadline)
+                            .foregroundStyle(MatchTheme.muted)
+                    }
+                    if let selectedAction, selectedAction.showsLabel {
+                        Text(selectedAction.title)
+                            .font(.subheadline)
+                            .foregroundStyle(MatchTheme.muted)
+                    } else if selectedID == homeID && topicAction?.pendingResults != nil {
+                        Text("Çalışma tamamlandı")
+                            .font(.subheadline)
+                            .foregroundStyle(MatchTheme.muted)
+                    }
+                    if let error = actionError ?? refreshError {
+                        Text(error).foregroundStyle(MatchTheme.error)
+                    }
+                    if refreshError != nil {
+                        Button("Yeniden dene") { Task { await refresh() } }
+                            .secondaryAction()
+                            .disabled(isBusy)
+                    }
+                    if answerQueue.issue == .conflict {
+                        Text("Çalışma başka bir cihazda güncellendi.").foregroundStyle(MatchTheme.muted)
+                    }
                 }
             }
         }
@@ -319,12 +573,19 @@ struct StudyHomeView: View {
         .tint(MatchTheme.accent)
     }
 
-    private func startTopic(_ id: Int, replacing: Bool) {
-        guard !answerQueue.hasPendingAnswers else {
+    private func canSwitchWork() -> Bool {
+        guard answerQueue.hasPendingAnswers else { return true }
+        if answerQueue.issue == .conflict {
+            isResolvingAnswerConflict = true
+        } else {
             answerQueue.retry()
-            actionError = "Cevapların eşitlenince konuyu değiştirebilirsin."
-            return
+            actionError = "Cevapların eşitlenince başka bir çalışmaya geçebilirsin."
         }
+        return false
+    }
+
+    private func startTopic(_ id: Int, replacing: Bool) {
+        guard canSwitchWork() else { return }
         openSession(replacing: replacing) { try await client.startTopic(id: id, replacing: replacing) }
     }
 
@@ -355,16 +616,15 @@ struct StudyHomeView: View {
     }
 
     @ViewBuilder
-    private func topicCard(id: Int, action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int,
-                           isPreview: Bool = false, emptyTitle: String? = nil) -> some View {
-        let cardAction = cardAction(for: action, topic: topic, reviewCount: reviewCount, isPreview: isPreview)
-        let title = topic?.title ?? emptyTitle ?? "Pekiştirme"
+    private func topicCard(id: Int, action: StudyNextAction?, topic: StudyTopic?, compact: Bool,
+                           isPreview: Bool = false, hasReviewWork: Bool = false, emptyTitle: String? = nil) -> some View {
+        let cardAction = cardAction(for: action, topic: topic, isPreview: isPreview, hasReviewWork: hasReviewWork)
+        let title = topic?.title ?? emptyTitle ?? "Çalışma"
         let isSelected = selectedID == id
         let isCompleted = topic?.isCompleted == true
         let progressDescription = topic.map { "\(title), \($0.introducedWordCount) / \($0.wordCount) kelime" }
-            ?? (action?.pendingResults == nil && emptyTitle == nil && reviewCount > 0
-                ? "\(title), Daha önce çalıştığın kelimeleri hatırla." : title)
-        let content = VStack(spacing: 16) {
+            ?? title
+        let content = VStack(spacing: compact ? 10 : 16) {
             HStack {
                 Spacer(minLength: 0)
                 Text(topic?.level ?? "A1")
@@ -379,8 +639,8 @@ struct StudyHomeView: View {
             .foregroundStyle(MatchTheme.muted)
 
             Image(systemName: topic?.symbol ?? "arrow.triangle.2.circlepath")
-                .font(.system(size: 54, weight: .medium))
-                .frame(width: 64, height: 64)
+                .font(.system(size: compact ? 42 : 54, weight: .medium))
+                .frame(width: compact ? 52 : 64, height: compact ? 52 : 64)
                 .opacity(isOpeningSession && isSelected ? 0 : 1)
                 .overlay {
                     if isOpeningSession && isSelected {
@@ -390,18 +650,17 @@ struct StudyHomeView: View {
                 .accessibilityHidden(true)
 
             Text(title)
-                .font(.largeTitle.weight(.bold))
+                .font((compact ? Font.title : Font.largeTitle).weight(.bold))
                 .lineLimit(titleLines, reservesSpace: true)
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
 
             TopicProgress(
                 topic: topic,
-                reviewCount: action?.pendingResults == nil && emptyTitle == nil ? reviewCount : 0,
                 detailLines: detailLines
             )
         }
-        .padding(24)
+        .padding(compact ? 16 : 24)
         .frame(maxWidth: .infinity)
         .surface(corner: 28)
         .contentShape(RoundedRectangle(cornerRadius: 28))
@@ -419,7 +678,7 @@ struct StudyHomeView: View {
             .buttonStyle(.plain)
             .disabled(isBusy)
             .accessibilityLabel(cardAction?.title ?? title)
-            .accessibilityValue(isOpeningSession && isSelected ? "Oturum açılıyor…" :
+            .accessibilityValue(isOpeningSession && isSelected ? "Çalışma açılıyor…" :
                                 isCompleted ? "\(progressDescription), Tamamlandı" : progressDescription)
             .accessibilityIdentifier("study.topic.\(id)")
         } else {
@@ -431,27 +690,38 @@ struct StudyHomeView: View {
         }
     }
 
-    private func cardAction(for action: StudyNextAction?, topic: StudyTopic?, reviewCount: Int,
-                            isPreview: Bool) -> CardAction? {
+    private func cardAction(for action: StudyNextAction?, topic: StudyTopic?,
+                            isPreview: Bool, hasReviewWork: Bool = false) -> CardAction? {
+        if hasReviewWork && topic == nil { return nil }
         if isPreview, let topic, let id = topic.id {
-            if topic.isCompleted == true { return nil }
+            let isSuspended = isSuspendedTopic(id)
+            if topic.isCompleted == true && !isSuspended { return nil }
             if action?.kind == .unavailable {
                 return CardAction(title: "Bu cihazdan devam et", showsLabel: true) { isConfirmingTakeover = true }
             }
             if answerQueue.hasPendingAnswers {
-                return CardAction(title: "Cevapları eşitle", showsLabel: true) { answerQueue.retry() }
+                return CardAction(title: "Cevapları eşitle", showsLabel: true) { _ = canSwitchWork() }
             }
-            return CardAction(title: "Başla") {
-                if action?.kind == .resume && action?.pendingResults == nil {
-                    replacementID = id
-                } else {
-                    startTopic(id, replacing: false)
-                }
+            return CardAction(title: isSuspended ? "Devam et" : "Başla") {
+                startTopic(id, replacing: false)
             }
         }
         switch action?.kind {
-        case .startTopic:
-            return CardAction(title: "Başla") { openSession { try await client.continueStudy() } }
+        case .startTopic, nil:
+            if let topic, let id = topic.id, isSuspendedTopic(id) {
+                return CardAction(title: "Devam et") { startTopic(id, replacing: false) }
+            }
+            if let topic, let id = topic.id, topic.isCompleted != true {
+                return CardAction(title: "Başla") {
+                    if action?.topic?.id == id {
+                        guard canSwitchWork() else { return }
+                        openSession { try await client.continueStudy() }
+                    } else {
+                        startTopic(id, replacing: false)
+                    }
+                }
+            }
+            return nil
         case .resume:
             if let id = action?.sessionId {
                 return CardAction(title: action?.pendingResults == nil ? "Devam et" : "Sonuçları gör") {
@@ -461,12 +731,12 @@ struct StudyHomeView: View {
             return CardAction(title: "Çalışmayı yenile", showsLabel: true) { Task { await refresh() } }
         case .unavailable:
             return CardAction(title: "Bu cihazdan devam et", showsLabel: true) { isConfirmingTakeover = true }
-        case nil:
-            if reviewCount > 0 {
-                return CardAction(title: "Pekiştir") { openSession { try await client.startReview() } }
-            }
-            return nil
         }
+    }
+
+    private func isSuspendedTopic(_ id: Int) -> Bool {
+        guard case .ready(let overview) = state else { return false }
+        return overview.suspendedTopicIds?.contains(id) == true
     }
 
     private func refresh() async {
@@ -483,7 +753,17 @@ struct StudyHomeView: View {
             try Task.checkCancellation()
             answerQueue.synchronizeIfOwned(overview)
             reportQueue.retry()
-            if openResumableSession, overview.nextAction?.kind == .resume,
+            if let work = overview.reviewWork, work.pendingResults != nil,
+               work.kind == .resume, let id = work.sessionId, !answerQueue.hasPendingAnswers {
+                do {
+                    try await client.releaseResults(sessionID: id)
+                } catch APIError.httpStatus(404) {
+                    // The reservation was already released.
+                }
+                overview = try await client.studyOverview()
+            }
+            if openResumableSession, overview.reviewWork?.pendingResults == nil,
+               overview.nextAction?.kind == .resume,
                 let id = overview.nextAction?.sessionId
             {
                 do {
@@ -515,6 +795,7 @@ struct StudyHomeView: View {
 
     private func openSession(replacing: Bool = false, _ request: @escaping () async throws -> StudySession) {
         guard !isBusy else { return }
+        if !replacing, answerQueue.issue == .conflict, !canSwitchWork() { return }
         isOpeningSession = true
         actionError = nil
         Task {
@@ -522,7 +803,12 @@ struct StudyHomeView: View {
             do {
                 let session = try await request()
                 try answerQueue.open(session, replacing: replacing)
-                openedSession = session
+                if session.mode == .review, session.status == .completed, !answerQueue.hasPendingAnswers {
+                    try await client.releaseResults(sessionID: session.id)
+                    await loadOverview()
+                } else {
+                    openedSession = session
+                }
             } catch APIError.httpStatus(401) {
                 expireSession()
             } catch {
@@ -548,7 +834,7 @@ struct StudyHomeView: View {
         case APIError.studyRejected(_, _, let message?):
             message
         case APIError.httpStatus(404):
-            "Oturum artık açık değil."
+            "Çalışma artık açık değil."
         case APIError.invalidResponse:
             "Çalışma bilgileri okunamadı."
         case is URLError:
@@ -595,5 +881,44 @@ private extension StudyTopic {
         case "TravelAndHolidays": "airplane"
         default: "book.fill"
         }
+    }
+}
+
+
+private struct TopicHomeLayout: Layout {
+    let viewportHeight: CGFloat
+    let cardCenterY: CGFloat
+    let detailsSpacing: CGFloat
+    private let spacing: CGFloat = 20
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+        let contentProposal = ProposedViewSize(width: width, height: nil)
+        let sizes = subviews.map { $0.sizeThatFits(contentProposal) }
+        let cardTop = cardTop(pickerHeight: sizes[0].height, cardHeight: sizes[1].height)
+        let detailsHeight = sizes[2].height == 0 ? 0 : detailsSpacing + sizes[2].height
+        return CGSize(width: width, height: max(viewportHeight, cardTop + sizes[1].height + detailsHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let contentProposal = ProposedViewSize(width: bounds.width, height: nil)
+        let sizes = subviews.map { $0.sizeThatFits(contentProposal) }
+        let cardTop = cardTop(pickerHeight: sizes[0].height, cardHeight: sizes[1].height)
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY + cardTop - pickerSpace(sizes[0].height)),
+                          anchor: .top, proposal: contentProposal)
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.minY + cardTop),
+                          anchor: .top, proposal: contentProposal)
+        subviews[2].place(at: CGPoint(x: bounds.midX, y: bounds.minY + cardTop + sizes[1].height + detailsSpacing),
+                          anchor: .top, proposal: contentProposal)
+    }
+
+    private func pickerSpace(_ height: CGFloat) -> CGFloat {
+        height > 0 ? height + spacing : 0
+    }
+
+    private func cardTop(pickerHeight: CGFloat, cardHeight: CGFloat) -> CGFloat {
+        let minimumTop = pickerSpace(pickerHeight)
+        let maximumTop = max(minimumTop, viewportHeight - cardHeight)
+        return min(maximumTop, max(minimumTop, cardCenterY - cardHeight / 2))
     }
 }

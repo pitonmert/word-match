@@ -46,6 +46,7 @@ public enum StudySessionMode
 public enum StudySessionStatus
 {
     Active,
+    Suspended,
     Completed,
     Abandoned,
 }

@@ -12,7 +12,7 @@ struct StudyResultsView: View {
                 .background(MatchTheme.accent.opacity(0.1), in: Circle())
                 .padding(7)
                 .accessibilityHidden(true)
-            Text("Oturum tamamlandı")
+            Text("Çalışma tamamlandı")
                 .font(.title.bold())
                 .accessibilityAddTraits(.isHeader)
             Text(session.title)

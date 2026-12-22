@@ -46,6 +46,9 @@ export const studyOverviewSchema = z.object({
   reviewQuestionCount: z.number().int().nonnegative(),
   nextAction: studyNextActionSchema.nullable(),
   levels: z.array(studyLevelSchema),
+  homeTopic: studyTopicSchema.nullish(),
+  suspendedTopicIds: z.array(z.number()).nullish(),
+  hasSuspendedReview: z.boolean().optional(),
 });
 export type StudyOverview = z.infer<typeof studyOverviewSchema>;
 

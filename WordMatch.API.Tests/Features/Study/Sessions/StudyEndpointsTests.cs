@@ -834,7 +834,7 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     }
 
     [Fact]
-    public async Task SwitchingTopicsRequiresConfirmationBeforeReplacingTheActiveSession()
+    public async Task LegacyTopicSwitchRequiresConfirmationAndPreservesTheActiveSession()
     {
         using var client = CreateClient();
         var email = await RegisterAsync(client);
@@ -870,7 +870,7 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
             first.GetProperty("sessionId").GetGuid(),
             replacement.GetProperty("sessionId").GetGuid()
         );
-        Assert.Equal(HttpStatusCode.NotFound, oldResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, oldResponse.StatusCode);
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.Equal(1, await db.UserWordMastery.CountAsync(item => item.User.Email == email));
@@ -878,6 +878,61 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
             1,
             await db.UserWordIntroductions.CountAsync(item => item.User.Email == email)
         );
+    }
+
+    [Fact]
+    public async Task TopicAndReviewSwitchesPreserveQuestionOrderAndProgress()
+    {
+        using var client = CreateClient();
+        var email = await RegisterAsync(client);
+        const string options = "?questionPackage=1&endOfSessionRetry=1&separateReview=1";
+        var endpoint = "/api/study-sessions" + options;
+        var seed = await StartTopicAsync(client);
+        while (seed.GetProperty("status").GetString() == "Active")
+            seed = await AnswerUnknownAndReadSessionAsync(client, seed);
+        var overview = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        var animalId = GetTopicId(overview, "JobsAndWork");
+        var colorId = GetTopicId(overview, "Colors");
+        var first = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = animalId }));
+        first = await AnswerPackagedAsync(client, first, reveal: true);
+        var firstId = first.GetProperty("sessionId").GetGuid();
+        var second = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = colorId }));
+        second = await AnswerPackagedAsync(client, second);
+        var secondId = second.GetProperty("sessionId").GetGuid();
+        var switched = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.Equal(colorId, switched.GetProperty("homeTopic").GetProperty("id").GetInt32());
+        Assert.Contains(switched.GetProperty("suspendedTopicIds").EnumerateArray(), item => item.GetInt32() == animalId);
+
+        var restored = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = animalId }));
+        Assert.Equal(firstId, restored.GetProperty("sessionId").GetGuid());
+        Assert.Equal(first.GetProperty("progress").GetRawText(), restored.GetProperty("progress").GetRawText());
+        Assert.Equal(first.GetProperty("questionPackage").GetRawText(), restored.GetProperty("questionPackage").GetRawText());
+        Assert.NotEqual(first.GetProperty("revision").GetString(), restored.GetProperty("revision").GetString());
+        var staleQuestion = first.GetProperty("questionPackage")[0].GetProperty("question");
+        var stale = await PostAsync(client, $"/api/study-sessions/{firstId}/answers" + options, new
+        {
+            position = staleQuestion.GetProperty("position").GetInt32(),
+            wordId = staleQuestion.GetProperty("wordId").GetInt32(),
+            expectedRevision = first.GetProperty("revision").GetString()
+        });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        await MakeMasteryDueAsync(email);
+        var review = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Review" }));
+        Assert.Equal("Review", review.GetProperty("mode").GetString());
+        var resumedSecond = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Topic", curriculumTopicId = colorId }));
+        Assert.Equal(secondId, resumedSecond.GetProperty("sessionId").GetGuid());
+        Assert.Equal(second.GetProperty("questionPackage").GetRawText(), resumedSecond.GetProperty("questionPackage").GetRawText());
+        var reviewReturn = await client.GetFromJsonAsync<JsonElement>("/api/study" + options);
+        Assert.True(reviewReturn.GetProperty("hasSuspendedReview").GetBoolean());
+        var resumedReview = await ReadJsonAsync(await PostAsync(client, endpoint, new { mode = "Review" }));
+        Assert.Equal(review.GetProperty("sessionId").GetGuid(), resumedReview.GetProperty("sessionId").GetGuid());
+        Assert.Equal(review.GetProperty("questionPackage").GetRawText(), resumedReview.GetProperty("questionPackage").GetRawText());
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.Equal(1, await db.StudySessions.CountAsync(item => item.User.Email == email && item.Status == StudySessionStatus.Active));
+        Assert.Equal(2, await db.StudySessions.CountAsync(item => item.User.Email == email && item.Status == StudySessionStatus.Suspended));
     }
 
     [Fact]
