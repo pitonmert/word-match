@@ -33,6 +33,15 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.7.0](https://github.com/pitonmert/word-match/releases/tag/v0.7.0) - 2026-12-24
+
+### Changed
+
+- Start each reinforcement session with up to ten questions ordered by their due dates.
+- Schedule incorrect and revealed reinforcement answers for a later session while preserving unanswered questions.
+- Simplify iPhone completion actions and keep the selected topic visible after closing an unanswered session.
+- Keep the iPhone app in portrait orientation.
+
 ## [v0.6.1](https://github.com/pitonmert/word-match/releases/tag/v0.6.1) - 2026-12-22
 
 ### Fixed

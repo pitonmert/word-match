@@ -32,6 +32,19 @@ public sealed class StudyService(
         WantsEndOfSessionRetry
         && httpContextAccessor.HttpContext?.Request.Query["separateReview"].ToString() == "1";
 
+    private bool WantsQueuedReview =>
+        WantsSeparateReview
+        && httpContextAccessor.HttpContext?.Request.Query["reviewQueue"].ToString() == "1";
+
+    private Guid ReadReviewBatchId()
+    {
+        if (Guid.TryParse(httpContextAccessor.HttpContext?.Request.Query["reviewBatchId"], out var id)
+            && id != Guid.Empty)
+            return id;
+
+        throw new StudyValidationException("Pekiştirme kimliği gerekli.");
+    }
+
     private bool WantsReviewContinuation =>
         WantsSeparateReview
         && httpContextAccessor.HttpContext?.Request.Query["nextMode"].ToString() == "Review";
@@ -176,7 +189,7 @@ public sealed class StudyService(
             homeTopic is null ? null : ToTopicResponse(homeTopic, completedWordIds, recognitionWordIds),
             suspended.Where(item => item.CurriculumTopicId.HasValue)
                 .Select(item => item.CurriculumTopicId!.Value).ToList(),
-            suspended.Any(item => item.Mode == StudySessionMode.Review)
+            !WantsQueuedReview && suspended.Any(item => item.Mode == StudySessionMode.Review)
         );
     }
 
@@ -312,6 +325,7 @@ public sealed class StudyService(
     )
     {
         var deviceId = GetCurrentDeviceId();
+        var batchId = WantsQueuedReview && mode == StudySessionMode.Review ? ReadReviewBatchId() : (Guid?)null;
         Guid resultId;
         bool isCreated;
         await using (var transaction = await db.Database.BeginTransactionAsync(cancellationToken))
@@ -320,6 +334,14 @@ public sealed class StudyService(
             await db.Database.SqlQuery<int>(
                 $"""SELECT 1 AS "Value" FROM "AspNetUsers" WHERE "Id" = {userId} FOR NO KEY UPDATE"""
             ).ToListAsync(cancellationToken);
+            if (batchId is { } requestedId && await db.StudySessions.AsNoTracking()
+                .AnyAsync(item => item.Id == requestedId && item.UserId == userId
+                    && item.Mode == StudySessionMode.Review, cancellationToken))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new StartStudySessionResult(false, await GetAsync(userId, requestedId, cancellationToken));
+            }
+
             var activeId = await db.StudySessions.AsNoTracking()
                 .Where(item => item.UserId == userId && item.Status == StudySessionStatus.Active)
                 .Select(item => (Guid?)item.Id).SingleOrDefaultAsync(cancellationToken);
@@ -386,15 +408,16 @@ public sealed class StudyService(
                     throw new StudyConflictException("Şu an çalışılabilecek konu yok.");
             }
 
-            if (active is not null && active.Mode == mode && active.CurriculumTopicId == target?.Id)
+            if (batchId is null && active is not null && active.Mode == mode && active.CurriculumTopicId == target?.Id)
             {
                 resultId = active.Id;
                 isCreated = false;
             }
             else
             {
-                var saved = suspended.SingleOrDefault(item => item.Mode == mode
-                    && item.CurriculumTopicId == target?.Id);
+                var saved = batchId is null
+                    ? suspended.SingleOrDefault(item => item.Mode == mode && item.CurriculumTopicId == target?.Id)
+                    : null;
                 if (saved is null)
                 {
                     var plan = await CreatePlanAsync(userId, mode, target, topics, answered, deferred,
@@ -405,11 +428,12 @@ public sealed class StudyService(
                         throw new StudyConflictException("Şu an çalışılabilecek soru yok.");
                     saved = new StudySession
                     {
+                        Id = batchId ?? Guid.NewGuid(),
                         UserId = userId, OwnerDeviceId = deviceId, Mode = mode,
                         CurriculumTopicId = target?.Id, StartedAtUtc = now, LastActivityAtUtc = now,
                     };
                     AppendQuestions(saved, plan, await LoadAllWordsAsync(cancellationToken), 0);
-                    if (WantsEndOfSessionRetry)
+                    if (WantsEndOfSessionRetry && batchId is null)
                         saved.FirstRoundQuestionCount = saved.Questions.Count;
                     isCreated = true;
                 }
@@ -418,9 +442,16 @@ public sealed class StudyService(
                     isCreated = false;
                 }
 
+                if (batchId is not null)
+                {
+                    foreach (var previous in suspended.Where(item => item.Mode == StudySessionMode.Review))
+                        previous.Status = StudySessionStatus.Abandoned;
+                }
+
                 if (active is not null)
                 {
-                    active.Status = await HasAnswersAsync(active.Id, cancellationToken)
+                    active.Status = !(WantsQueuedReview && active.Mode == StudySessionMode.Review)
+                        && await HasAnswersAsync(active.Id, cancellationToken)
                         ? StudySessionStatus.Suspended : StudySessionStatus.Abandoned;
                     active.LastActivityAtUtc = NextActivity(active.LastActivityAtUtc, now);
                     // Free the single-active index before promoting the saved session.
@@ -429,6 +460,8 @@ public sealed class StudyService(
                 else
                 {
                     _ = await ReleaseOwnContinuationReservationAsync(userId, deviceId, cancellationToken);
+                    if (batchId is not null)
+                        await db.SaveChangesAsync(cancellationToken);
                 }
 
                 if (isCreated)
@@ -1070,7 +1103,7 @@ public sealed class StudyService(
         );
         if (session.Status != StudySessionStatus.Active)
             throw new StudyConflictException("Bu Study oturumu etkin değil.");
-        if (session.FirstRoundQuestionCount is not null)
+        if (session.FirstRoundQuestionCount is not null || (WantsQueuedReview && session.Mode == StudySessionMode.Review))
             throw new StudyConflictException("Daha sonra kaldığın yerden devam etmek için oturumu kapat.");
 
         var now = timeProvider.GetUtcNow();
@@ -1756,8 +1789,9 @@ public sealed class StudyService(
                     .Select(item => new { item.Mode, Remaining = item.Questions.Count(question => question.Outcome == null) })
                     .ToListAsync(cancellationToken);
                 canContinueTopic |= suspendedWork.Any(item => item.Mode == StudySessionMode.Topic);
-                reviewQuestionCount = Math.Max(reviewQuestionCount,
-                    suspendedWork.Where(item => item.Mode == StudySessionMode.Review).Sum(item => item.Remaining));
+                if (!WantsQueuedReview)
+                    reviewQuestionCount = Math.Max(reviewQuestionCount,
+                        suspendedWork.Where(item => item.Mode == StudySessionMode.Review).Sum(item => item.Remaining));
             }
             canContinue = reviewQuestionCount > 0 || canContinueTopic;
         }

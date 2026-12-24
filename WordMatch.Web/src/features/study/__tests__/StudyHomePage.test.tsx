@@ -605,6 +605,27 @@ describe("StudyHomePage", () => {
     expect(fetchStudySession).toHaveBeenCalledWith(session.sessionId);
   });
 
+  it("starts a new review batch when an unfinished review still exists", async () => {
+    vi.mocked(fetchStudyOverview).mockResolvedValue({
+      ...overview,
+      homeTopic: currentTopic,
+      nextAction: {
+        kind: "Resume",
+        sessionId: session.sessionId,
+        topic: null,
+        hasAnswers: true,
+      },
+    });
+    vi.mocked(startStudySession).mockResolvedValue(session);
+    const user = userEvent.setup();
+    renderHome();
+    await user.click(await screen.findByRole("button", { name: "Pekiştir" }));
+    expect(vi.mocked(startStudySession).mock.calls[0]?.[0]).toEqual({
+      mode: "Review",
+    });
+    expect(fetchStudySession).not.toHaveBeenCalled();
+  });
+
   it("resumes a suspended topic while a different topic is active", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue({
       ...overview,

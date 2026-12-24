@@ -63,6 +63,7 @@ final class APIClient {
         let request = URLRequest(url: baseURL.appending(path: "api/study").appending(queryItems: [
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
             URLQueryItem(name: "separateReview", value: "1"),
+            URLQueryItem(name: "reviewQueue", value: "1"),
             URLQueryItem(name: "answeredHome", value: "1"),
         ]))
         return try decode(StudyOverview.self, from: await send(request))
@@ -89,7 +90,20 @@ final class APIClient {
 
     func startReview() async throws -> StudySession {
         let body = try JSONEncoder().encode(StartStudyRequest(mode: .review))
-        return try decode(StudySession.self, from: await mutate(questionPackageURL(studySessionsURL), body: body))
+        let url = questionPackageURL(studySessionsURL).appending(queryItems: [
+            URLQueryItem(name: "reviewBatchId", value: UUID().uuidString),
+        ])
+        do {
+            return try decode(StudySession.self, from: await mutate(url, body: body))
+        } catch {
+            switch error {
+            case is URLError, APIError.httpStatus(500...599):
+                try Task.checkCancellation()
+                return try decode(StudySession.self, from: await mutate(url, body: body))
+            default:
+                throw error
+            }
+        }
     }
 
     func answer(
@@ -109,7 +123,7 @@ final class APIClient {
         ))
         let url = studySessionURL(sessionID).appending(path: "answers")
         return try decode(StudyAnswer.self, from: await mutate(
-            includesRetryPackage ? questionPackageURL(url) : url, body: body
+            studyFlowURL(url, includesPackage: includesRetryPackage), body: body
         ))
     }
 
@@ -126,9 +140,9 @@ final class APIClient {
         _ = try await mutate(url, body: encoder.encode(report))
     }
 
-    func continueStudy(after sessionID: UUID, review: Bool = false) async throws -> StudySession {
+    func continueStudy(after sessionID: UUID) async throws -> StudySession {
         let url = questionPackageURL(studySessionURL(sessionID).appending(path: "continue"))
-            .appending(queryItems: [URLQueryItem(name: "nextMode", value: review ? "Review" : "Topic")])
+            .appending(queryItems: [URLQueryItem(name: "nextMode", value: "Topic")])
         return try decode(StudySession.self, from: await mutate(url))
     }
 
@@ -213,10 +227,14 @@ final class APIClient {
     }
 
     private func questionPackageURL(_ url: URL) -> URL {
-        url.appending(queryItems: [
-            URLQueryItem(name: "questionPackage", value: "1"),
+        studyFlowURL(url, includesPackage: true)
+    }
+
+    private func studyFlowURL(_ url: URL, includesPackage: Bool) -> URL {
+        url.appending(queryItems: (includesPackage ? [URLQueryItem(name: "questionPackage", value: "1")] : []) + [
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
             URLQueryItem(name: "separateReview", value: "1"),
+            URLQueryItem(name: "reviewQueue", value: "1"),
         ])
     }
 

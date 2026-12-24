@@ -66,7 +66,7 @@ struct StudyHomeView: View {
         }
         .onChange(of: answerQueue.hasPendingAnswers) { _, pending in
             if !pending, case .ready(let overview) = state,
-               overview.reviewWork?.pendingResults != nil || overview.nextAction?.hasAnswers == false {
+               overview.reviewWork != nil || overview.nextAction?.hasAnswers == false {
                 Task { await refresh() }
             }
         }
@@ -76,7 +76,7 @@ struct StudyHomeView: View {
         }
         .alert("Çalışma bu cihaza aktarılsın mı?", isPresented: $isConfirmingTakeover) {
             Button("Vazgeç", role: .cancel) {}
-            Button("Devral") { openSession(replacing: true) { try await client.takeOverStudy() } }
+            Button("Devral") { openSession(replacing: true, openReview: false) { try await client.takeOverStudy() } }
         } message: {
             Text("İlerlemen korunur.")
         }
@@ -140,12 +140,11 @@ struct StudyHomeView: View {
     }
 
     private enum ReviewAction: CaseIterable, Hashable {
-        case start, resume, takeOver, sync, refresh
+        case start, takeOver, sync, refresh
 
         var title: String {
             switch self {
             case .start: "Pekiştir"
-            case .resume: "Devam et"
             case .takeOver: "Bu cihazdan devam et"
             case .sync: "Cevapları eşitle"
             case .refresh: "Yeniden dene"
@@ -155,9 +154,8 @@ struct StudyHomeView: View {
         var prompt: String {
             switch self {
             case .start: "Daha önce çalıştığın kelimeleri pekiştirmek ister misin?"
-            case .resume: "Pekiştirmeye kaldığın yerden devam et."
             case .takeOver: "Pekiştirme başka bir cihazda açık."
-            case .sync: "Cevapların eşitlenince pekiştirmeye devam edebilirsin."
+            case .sync: "Cevapların eşitlenince pekiştirmeye başlayabilirsin."
             case .refresh: "Pekiştirme durumu yenilenemedi."
             }
         }
@@ -165,20 +163,13 @@ struct StudyHomeView: View {
 
     private var reviewAction: ReviewAction? {
         guard case .ready(let overview) = state, openedSession == nil else { return nil }
-        if let work = overview.reviewWork {
+        if let work = overview.reviewWork, work.pendingResults != nil {
             if work.kind == .unavailable { return .takeOver }
-            if work.pendingResults != nil {
-                return answerQueue.hasPendingAnswers ? .sync : .refresh
-            }
-            if let id = work.sessionId, work.hasAnswers == false, !answerQueue.hasPendingAnswers(for: id) {
-                return .start
-            }
-            return work.sessionId == nil ? .refresh : .resume
+            return answerQueue.hasPendingAnswers ? .sync : .refresh
         }
-        guard overview.reviewQuestionCount > 0 || overview.hasSuspendedReview == true else { return nil }
+        guard overview.reviewQuestionCount > 0 else { return nil }
         if overview.nextAction?.kind == .unavailable { return .takeOver }
-        if answerQueue.hasPendingAnswers { return .sync }
-        return overview.hasSuspendedReview == true ? .resume : .start
+        return answerQueue.hasPendingAnswers ? .sync : .start
     }
 
     private var canOfferReview: Bool { reviewAction != nil }
@@ -189,12 +180,6 @@ struct StudyHomeView: View {
         case .start:
             guard canSwitchWork() else { return }
             openSession { try await client.startReview() }
-        case .resume:
-            if case .ready(let overview) = state, let id = overview.reviewWork?.sessionId {
-                openSession { try await client.studySession(id: id) }
-            } else if canSwitchWork() {
-                openSession { try await client.startReview() }
-            }
         case .takeOver:
             isConfirmingTakeover = true
         case .sync:
@@ -777,7 +762,7 @@ struct StudyHomeView: View {
                 }
                 overview = try await client.studyOverview()
             }
-            if openResumableSession, overview.reviewWork?.pendingResults == nil,
+            if openResumableSession, overview.reviewWork == nil,
                overview.nextAction?.kind == .resume,
                 let id = overview.nextAction?.sessionId
             {
@@ -792,7 +777,20 @@ struct StudyHomeView: View {
             }
             try Task.checkCancellation()
             refreshError = nil
-            selectedID = homeTopic(for: overview)?.id ?? 0
+            let home = homeTopic(for: overview)
+            let homeID = home?.id ?? 0
+            let selectedExists = selectedID.map { id in
+                id == homeID || overview.levels.flatMap(\.topics).contains { $0.id == id }
+            } ?? false
+            let previousHomeID: Int?
+            if case .ready(let previous) = state {
+                previousHomeID = homeTopic(for: previous)?.id ?? 0
+            } else {
+                previousHomeID = nil
+            }
+            if previousHomeID != homeID || !selectedExists {
+                selectedID = homeID
+            }
             state = .ready(overview)
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }
@@ -808,7 +806,7 @@ struct StudyHomeView: View {
         }
     }
 
-    private func openSession(replacing: Bool = false, _ request: @escaping () async throws -> StudySession) {
+    private func openSession(replacing: Bool = false, openReview: Bool = true, _ request: @escaping () async throws -> StudySession) {
         guard !isBusy else { return }
         if !replacing, answerQueue.issue == .conflict, !canSwitchWork() { return }
         isOpeningSession = true
@@ -820,6 +818,8 @@ struct StudyHomeView: View {
                 try answerQueue.open(session, replacing: replacing)
                 if session.mode == .review, session.status == .completed, !answerQueue.hasPendingAnswers {
                     try await client.releaseResults(sessionID: session.id)
+                    await loadOverview()
+                } else if session.mode == .review && !openReview {
                     await loadOverview()
                 } else {
                     openedSession = session

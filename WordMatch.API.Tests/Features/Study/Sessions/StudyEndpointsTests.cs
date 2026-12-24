@@ -5,6 +5,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using WordMatch.API.Data;
 using WordMatch.API.Features.Study;
+using WordMatch.API.Features.Words;
 using WordMatch.API.Tests.Infrastructure;
 
 namespace WordMatch.API.Tests.Features.Study.Sessions;
@@ -1348,6 +1349,98 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
             .Intersect(reviews.Select(item => item.GetProperty("wordId").GetInt32())));
         var overview = await client.GetFromJsonAsync<JsonElement>("/api/study?endOfSessionRetry=1");
         Assert.True(GetTopics(overview).First().GetProperty("isCompleted").GetBoolean());
+    }
+
+    [Fact]
+    public async Task QueuedReviewLimitsBatchesAndSchedulesAnswersWithoutImmediateRetries()
+    {
+        using var client = CreateClient();
+        var userId = await ReadUserIdAsync(await RegisterAsync(client));
+        const string options = "?questionPackage=1&endOfSessionRetry=1&separateReview=1&reviewQueue=1";
+
+        using var empty = await PostAsync(client, "/api/study-sessions" + options + $"&reviewBatchId={Guid.NewGuid()}", new { mode = "Review" });
+        Assert.Equal(HttpStatusCode.Conflict, empty.StatusCode);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var words = await db.Words.OrderBy(word => word.Id).Take(12).ToListAsync();
+        if (words.Count == 11)
+        {
+            var extra = new Word
+            {
+                English = "GEYSER", TurkishTranslations = ["GAYZER"], PartOfSpeech = WordPartOfSpeech.Noun,
+                Level = WordLevel.A1, Topic = WordTopic.NatureAndWeather,
+            };
+            db.Words.Add(extra);
+            await db.SaveChangesAsync();
+            words.Add(extra);
+        }
+        var now = DateTimeOffset.UtcNow;
+        var queued = words.SelectMany(word => StudyPlanner.SupportedDimensions.Select(dimension =>
+            new UserWordMastery
+            {
+                UserId = userId, WordId = word.Id, Dimension = dimension,
+                LastStudiedAtUtc = now.AddDays(-2), LastOutcome = StudyOutcome.Correct,
+            })).ToArray();
+        Assert.Equal(24, queued.Length);
+        for (var index = 0; index < queued.Length; index++)
+            queued[index].NextReviewAtUtc = index == 23 ? now.AddDays(1) : now.AddMinutes(-60 + index);
+        db.UserWordMastery.AddRange(queued);
+        await db.SaveChangesAsync();
+
+        var firstId = Guid.NewGuid();
+        var firstUrl = "/api/study-sessions" + options + $"&reviewBatchId={firstId}";
+        using var started = await PostAsync(client, firstUrl, new { mode = "Review" });
+        Assert.Equal(HttpStatusCode.Created, started.StatusCode);
+        var batch = await ReadJsonAsync(started);
+        Assert.Equal(firstId, batch.GetProperty("sessionId").GetGuid());
+        Assert.Equal(10, batch.GetProperty("questionPackage").GetArrayLength());
+        using var replay = await PostAsync(client, firstUrl, new { mode = "Review" });
+        Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
+        Assert.Equal(firstId, (await ReadJsonAsync(replay)).GetProperty("sessionId").GetGuid());
+
+        var question = batch.GetProperty("questionPackage")[0].GetProperty("question");
+        var selectedIndex = batch.GetProperty("questionPackage")[0].GetProperty("correctIndex").GetInt32();
+        using var wrong = await PostAsync(client, $"/api/study-sessions/{firstId}/answers" + options, new
+        {
+            position = question.GetProperty("position").GetInt32(),
+            wordId = question.GetProperty("wordId").GetInt32(),
+            selectedIndex = (selectedIndex + 1) % question.GetProperty("options").GetArrayLength(),
+            expectedRevision = batch.GetProperty("revision").GetString(),
+        });
+        Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
+        var answer = await ReadJsonAsync(wrong);
+        Assert.Equal("Wrong", answer.GetProperty("outcome").GetString());
+        Assert.Equal(9, answer.GetProperty("session").GetProperty("questionPackage").GetArrayLength());
+        Assert.Equal(10, answer.GetProperty("session").GetProperty("progress").GetProperty("totalCount").GetInt32());
+        db.ChangeTracker.Clear();
+        var retry = await db.UserWordMastery.AsNoTracking().SingleAsync(item =>
+            item.UserId == userId && item.WordId == queued[0].WordId && item.Dimension == queued[0].Dimension);
+        Assert.Equal(TimeSpan.FromMinutes(10), retry.NextReviewAtUtc - retry.LastStudiedAtUtc);
+
+        var secondId = Guid.NewGuid();
+        var second = await ReadJsonAsync(await PostAsync(client,
+            "/api/study-sessions" + options + $"&reviewBatchId={secondId}", new { mode = "Review" }));
+        Assert.Equal(secondId, second.GetProperty("sessionId").GetGuid());
+        Assert.Equal(queued.Skip(1).Take(10).Select(item => (item.WordId, item.Dimension.ToString())), Keys(second));
+        Assert.Equal(StudySessionStatus.Abandoned, await db.StudySessions.AsNoTracking()
+            .Where(item => item.Id == firstId).Select(item => item.Status).SingleAsync());
+
+        await db.UserWordMastery.Where(item => item.UserId == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.NextReviewAtUtc, now.AddDays(1)));
+        foreach (var item in queued.Skip(1).Take(3))
+            await db.UserWordMastery.Where(row => row.UserId == userId && row.WordId == item.WordId && row.Dimension == item.Dimension)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.NextReviewAtUtc, item.NextReviewAtUtc));
+        await db.UserWordMastery.Where(item => item.UserId == userId && item.WordId == retry.WordId && item.Dimension == retry.Dimension)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.NextReviewAtUtc, now.AddSeconds(-1)));
+
+        var third = await ReadJsonAsync(await PostAsync(client,
+            "/api/study-sessions" + options + $"&reviewBatchId={Guid.NewGuid()}", new { mode = "Review" }));
+        Assert.Equal(queued.Skip(1).Take(3).Append(queued[0]).Select(item => (item.WordId, item.Dimension.ToString())), Keys(third));
+
+        static IEnumerable<(int, string)> Keys(JsonElement session) =>
+            session.GetProperty("questionPackage").EnumerateArray().Select(item => item.GetProperty("question"))
+                .Select(item => (item.GetProperty("wordId").GetInt32(), item.GetProperty("dimension").GetString()!));
     }
 
     [Fact]

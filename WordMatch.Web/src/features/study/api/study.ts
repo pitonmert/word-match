@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiRequest } from "@/lib/api/client";
+import { ApiError, apiRequest } from "@/lib/api/client";
 
 export const masteryDimensionSchema = z.enum([
   "WrittenRecognition",
@@ -121,7 +121,7 @@ export const studyOverviewQueryKey = ["study", "overview"] as const;
 
 export function fetchStudyOverview(signal?: AbortSignal) {
   return apiRequest(
-    "/api/study?endOfSessionRetry=1&separateReview=1&answeredHome=1",
+    "/api/study?endOfSessionRetry=1&separateReview=1&reviewQueue=1&answeredHome=1",
     studyOverviewSchema,
     {
       signal,
@@ -133,6 +133,24 @@ export function fetchStudyOverview(signal?: AbortSignal) {
  * Explicitly starts a selected topic or a review. The primary Study action
  * uses continueStudySession so the server can resume active work first.
  */
+async function startReviewBatch(
+  path: string,
+  options: { method: "POST"; body?: unknown },
+) {
+  const url = `${path}&reviewBatchId=${crypto.randomUUID()}`;
+  try {
+    return await apiRequest(url, studySessionSchema, options);
+  } catch (error) {
+    if (
+      error instanceof TypeError ||
+      (error instanceof ApiError && error.status >= 500)
+    ) {
+      return apiRequest(url, studySessionSchema, options);
+    }
+    throw error;
+  }
+}
+
 export function startStudySession({
   mode,
   curriculumTopicId = null,
@@ -142,19 +160,20 @@ export function startStudySession({
   curriculumTopicId?: number | null;
   replaceActiveSession?: boolean;
 }) {
-  return apiRequest(
-    "/api/study-sessions?endOfSessionRetry=1&separateReview=1",
-    studySessionSchema,
-    {
-      method: "POST",
-      body: { mode, curriculumTopicId, replaceActiveSession },
-    },
-  );
+  const path =
+    "/api/study-sessions?endOfSessionRetry=1&separateReview=1&reviewQueue=1";
+  const options = {
+    method: "POST" as const,
+    body: { mode, curriculumTopicId, replaceActiveSession },
+  };
+  return mode === "Review"
+    ? startReviewBatch(path, options)
+    : apiRequest(path, studySessionSchema, options);
 }
 
 export function continueStudySession() {
   return apiRequest(
-    "/api/study-sessions/continue?endOfSessionRetry=1&separateReview=1",
+    "/api/study-sessions/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1",
     studySessionSchema,
     {
       method: "POST",
@@ -165,7 +184,7 @@ export function continueStudySession() {
 /** Transfers the currently open Study work to this browser. */
 export function takeOverStudySession() {
   return apiRequest(
-    "/api/study-sessions/takeover?endOfSessionRetry=1&separateReview=1",
+    "/api/study-sessions/takeover?endOfSessionRetry=1&separateReview=1&reviewQueue=1",
     studySessionSchema,
     {
       method: "POST",
@@ -177,16 +196,16 @@ export function continueAfterStudySession(
   sessionId: string,
   mode: StudySessionMode = "Topic",
 ) {
-  return apiRequest(
-    `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1&separateReview=1&nextMode=${mode}`,
-    studySessionSchema,
-    { method: "POST" },
-  );
+  const path = `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1&nextMode=${mode}`;
+  const options = { method: "POST" as const };
+  return mode === "Review"
+    ? startReviewBatch(path, options)
+    : apiRequest(path, studySessionSchema, options);
 }
 
 export function fetchStudySession(sessionId: string, signal?: AbortSignal) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}?endOfSessionRetry=1&separateReview=1`,
+    `/api/study-sessions/${sessionId}?endOfSessionRetry=1&separateReview=1&reviewQueue=1`,
     studySessionSchema,
     {
       signal,
@@ -202,7 +221,7 @@ export function answerStudyQuestion(
   writtenAnswer: string | null,
 ) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1&separateReview=1`,
+    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1&separateReview=1&reviewQueue=1`,
     studyAnswerSchema,
     {
       method: "POST",

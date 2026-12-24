@@ -68,7 +68,13 @@ export default function StudyHomePage() {
   });
   const takeOverSession = useMutation({
     mutationFn: takeOverStudySession,
-    onSuccess: openSession,
+    onSuccess: (session) => {
+      if (session.mode === "Review" && session.status === "Active") {
+        void overview.refetch();
+      } else {
+        openSession(session);
+      }
+    },
   });
 
   if (overview.isLoading) return <StudyHomeSkeleton />;
@@ -84,14 +90,14 @@ export default function StudyHomePage() {
       ? null
       : (topics.find((topic) => topic.id === selectedTopicId) ?? null);
   const resume = nextAction?.kind === "Resume" ? nextAction : null;
-  const savedReview = overview.data.hasSuspendedReview === true;
   const activeReview =
     resume !== null &&
     (resume.pendingResults
       ? resume.pendingResults.topic === null
       : resume.topic === null);
-  const reviewOnly =
-    nextAction === null && (reviewQuestionCount > 0 || savedReview);
+  const pendingReviewResults = activeReview && resume?.pendingResults != null;
+  const offersReview = reviewQuestionCount > 0;
+  const reviewOnly = nextAction === null && offersReview;
   const homeTopic =
     nextAction?.pendingResults?.topic ??
     overview.data.homeTopic ??
@@ -99,14 +105,12 @@ export default function StudyHomePage() {
     (reviewOnly ? null : curriculumTopic);
   const actionTopic = selectedTopic ?? homeTopic;
   const canStartReview =
-    actionTopic === null && (reviewOnly || savedReview || activeReview);
-  const offersReview = reviewQuestionCount > 0 || savedReview || activeReview;
+    actionTopic === null && (offersReview || pendingReviewResults);
   const isCurrentWork =
     resume !== null &&
     !activeReview &&
     (resume.pendingResults?.topic?.id ?? resume.topic?.id) === actionTopic?.id;
   const isResuming = isCurrentWork && resume?.hasAnswers !== false;
-  const reviewHasProgress = activeReview && resume?.hasAnswers !== false;
   const isSavedTopic =
     actionTopic !== null &&
     overview.data.suspendedTopicIds?.includes(actionTopic.id) === true;
@@ -139,7 +143,7 @@ export default function StudyHomePage() {
   };
 
   const beginReview = () => {
-    if (activeReview && resume?.sessionId) {
+    if (!offersReview && pendingReviewResults && resume?.sessionId) {
       resumeSession.mutate(resume.sessionId);
     } else {
       startSession.mutate({ mode: "Review" });
@@ -257,31 +261,44 @@ export default function StudyHomePage() {
                       ? "Sonuçları gör"
                       : "Devam et"
                     : canStartReview
-                      ? activeReview && resume?.pendingResults
+                      ? pendingReviewResults && !offersReview
                         ? "Sonuçları gör"
-                        : reviewHasProgress || savedReview
-                          ? "Devam et"
-                          : "Pekiştir"
+                        : "Pekiştir"
                       : isSavedTopic
                         ? "Devam et"
                         : "Başla"}
               </Button>
             ) : null}
           </div>
-          {offersReview && !canStartReview && !isUnavailable ? (
+          {(offersReview || pendingReviewResults) &&
+          !canStartReview &&
+          !isUnavailable ? (
             <Card className="grid gap-3 border-border bg-card px-5 py-6 text-center shadow-surface">
               <h2 className="type-page-title">Pekiştirme</h2>
               <p className="type-body text-muted-foreground">
                 Daha önce çalıştığın kelimeleri hatırla.
               </p>
               <Button disabled={isPending} type="button" onClick={beginReview}>
-                {activeReview && resume?.pendingResults
+                {pendingReviewResults && !offersReview
                   ? "Sonuçları gör"
-                  : reviewHasProgress || savedReview
-                    ? "Devam et"
-                    : "Pekiştir"}
+                  : "Pekiştir"}
               </Button>
             </Card>
+          ) : null}
+          {pendingReviewResults &&
+          offersReview &&
+          !isUnavailable &&
+          resume?.sessionId ? (
+            <Button
+              disabled={isPending}
+              type="button"
+              variant="ghost"
+              onClick={() =>
+                resume.sessionId && resumeSession.mutate(resume.sessionId)
+              }
+            >
+              Sonuçları gör
+            </Button>
           ) : null}
         </>
 

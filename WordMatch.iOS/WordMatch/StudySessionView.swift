@@ -138,7 +138,7 @@ struct StudySessionView: View {
     }
 
     private var showsSessionAccessory: Bool {
-        if model.isShowingResults { return model.session.summary.canReview || model.session.summary.canStartTopic }
+        if model.isShowingResults { return model.session.summary.canStartTopic }
         return isDisplayingWrittenQuestion && !dynamicTypeSize.isAccessibilitySize
             && (model.feedback == nil || automaticAdvanceKey != nil) && !model.operationInProgress
     }
@@ -489,7 +489,7 @@ struct StudySessionView: View {
     @ViewBuilder
     private func writingActions(_ question: StudyQuestion, isVisible: Bool) -> some View {
         revealButton(question, isVisible: isVisible)
-        if question.dimension == .writtenRecall, model.session.firstRoundQuestionCount == nil {
+        if question.dimension == .writtenRecall, model.session.mode == .topic, model.session.firstRoundQuestionCount == nil {
             secondaryButton("Şimdi yazamam", symbol: "clock", isVisible: isVisible && model.feedback == nil, muted: true) {
                 restoreFocusAfterDeferral = isWriting
                 isWriting = false
@@ -558,7 +558,7 @@ struct StudySessionView: View {
     private var sessionActions: some View {
         if model.isShowingResults {
             Button("Ana ekrana dön", action: model.returnHome)
-                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canContinue))
+                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canStartTopic))
                 .disabled(model.operationInProgress)
         } else if let question = model.displayedQuestion, question.kind == .written {
             Button {
@@ -636,24 +636,12 @@ struct StudySessionView: View {
         if model.isShowingResults {
             Group {
                 if showsSessionAccessory {
-                    VStack(spacing: 8) {
-                        if model.session.summary.canReview {
-                            Text("Daha önce çalıştığın kelimeleri hatırla.")
-                                .font(.subheadline)
-                                .foregroundStyle(MatchTheme.muted)
-                            Button("Pekiştir") { model.continueStudy(review: true) }
-                                .buttonStyle(PrimaryButtonStyle())
-                                .accessibilityIdentifier("study.results.review")
-                        }
-                        if model.session.summary.canStartTopic {
-                            Button("Pratiğe devam et") { model.continueStudy() }
-                                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canReview))
-                                .accessibilityIdentifier("study.results.continue")
-                        }
-                    }
-                    .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
+                    Button("Devam et") { model.continueStudy() }
+                        .buttonStyle(PrimaryButtonStyle())
+                        .accessibilityIdentifier("study.results.continue")
+                        .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
                 } else {
-                    PrimaryButtonStyle.labelLayout(Text("Pratiğe devam et")).hidden()
+                    PrimaryButtonStyle.labelLayout(Text("Devam et")).hidden()
                 }
             }
             .padding(.bottom, 4)

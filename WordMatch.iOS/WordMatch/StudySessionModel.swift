@@ -129,17 +129,16 @@ final class StudySessionModel {
     }
 
     func deferWriting() {
-        guard session.firstRoundQuestionCount == nil, !hasPendingAnswers,
+        guard session.mode == .topic, session.firstRoundQuestionCount == nil, !hasPendingAnswers,
               currentQuestion?.dimension == .writtenRecall else { return }
         mutate { [self] in
             try apply(await client.deferSkill(sessionID: session.id, dimension: .writtenRecall))
         }
     }
 
-    func continueStudy(review: Bool = false) {
-        guard !hasPendingAnswers, isShowingResults,
-              review ? session.summary.canReview : session.summary.canStartTopic else { return }
-        mutate { [self] in try apply(await client.continueStudy(after: session.id, review: review)) }
+    func continueStudy() {
+        guard !hasPendingAnswers, isShowingResults, session.summary.canStartTopic else { return }
+        mutate { [self] in try apply(await client.continueStudy(after: session.id)) }
     }
 
     func returnHome() {
