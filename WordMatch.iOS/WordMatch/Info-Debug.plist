@@ -4,6 +4,10 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Word Match</string>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
 	<key>WordMatchAPIEnvironment</key>
 	<string>$(WORDMATCH_API_ENVIRONMENT)</string>
 	<key>WordMatchAPIBaseURL</key>

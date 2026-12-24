@@ -42,6 +42,21 @@ final class StudyFlowTests: XCTestCase {
     }
 
     @MainActor
+    func testAppStaysInPortraitWhenDeviceRotates() async throws {
+        XCUIDevice.shared.orientation = .portrait
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = try await signIn(scenario: "topics")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(app.buttons["study.topic.1"].waitForExistence(timeout: 8))
+        XCTAssertLessThan(app.frame.width, app.frame.height)
+        tap("Başla", in: app)
+        XCTAssertTrue(app.buttons["study.option.0"].waitForExistence(timeout: 8))
+        XCUIDevice.shared.orientation = .landscapeRight
+        XCTAssertTrue(app.buttons["study.option.0"].exists)
+        XCTAssertLessThan(app.frame.width, app.frame.height)
+    }
+
+    @MainActor
     func testTopicNavigationAndReplacement() async throws {
         let app = try await signIn(scenario: "topics")
         XCTAssertTrue(app.buttons["study.topic.1"].waitForExistence(timeout: 8))
