@@ -140,11 +140,15 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
     !hasAnswered &&
     study.phase === "answering";
   const firstRound = session.firstRoundQuestionCount;
-  const inRetry = firstRound !== undefined && question.position >= firstRound;
+  const grouped = question.groupIndex != null;
+  const inRetry =
+    question.isRetry ??
+    (firstRound !== undefined && question.position >= firstRound);
   const entersRetry =
     firstRound !== undefined &&
     !inRetry &&
-    (study.pendingSession?.question?.position ?? -1) >= firstRound;
+    (study.pendingSession?.question?.isRetry ??
+      (study.pendingSession?.question?.position ?? -1) >= firstRound);
   const resultGroups = toStudyResultGroups(displaySession);
   const report = useMutation({
     mutationFn: (snapshot: QuestionReport) =>
@@ -500,7 +504,16 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
       }
       contentClassName={isBrowsingResults ? "p-0" : "px-6 pt-1.5 pb-2"}
       footer={
-        inRetry ? (
+        grouped && displaySession.topic ? (
+          <div className="grid gap-2 px-6 py-3.5">
+            <QuestionSessionProgress
+              answeredCount={displaySession.topic.introducedWordCount}
+              totalCount={displaySession.topic.wordCount}
+              valueText={`${displaySession.topic.introducedWordCount} / ${displaySession.topic.wordCount} kelime`}
+              fillClassName={inRetry ? "bg-warning" : "bg-muted-foreground"}
+            />
+          </div>
+        ) : inRetry ? (
           <div className="grid gap-2 px-6 py-3.5">
             <QuestionSessionProgress
               answeredCount={Math.max(

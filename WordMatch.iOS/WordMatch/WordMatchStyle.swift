@@ -173,40 +173,6 @@ struct MatchProgress: View {
     }
 }
 
-struct TopicProgress: View {
-    let topic: StudyTopic?
-    let detailLines: Int
-
-    private var detail: String {
-        if let topic {
-            return "\(topic.introducedWordCount) / \(topic.wordCount) kelime"
-        }
-        return " "
-    }
-
-    var body: some View {
-        VStack(spacing: 10) {
-            MatchProgress(count: topic?.introducedWordCount ?? 0, total: topic?.wordCount ?? 0)
-                .opacity(topic == nil ? 0 : 1)
-            HStack(spacing: 6) {
-                Text(detail)
-                    .lineLimit(detailLines, reservesSpace: true)
-                if topic?.isCompleted == true {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(MatchTheme.success)
-                        .accessibilityHidden(true)
-                }
-            }
-            .font(.subheadline.monospacedDigit().weight(.medium))
-            .foregroundStyle(MatchTheme.muted)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Konu ilerlemesi")
-        .accessibilityHidden(topic == nil)
-        .accessibilityValue(topic?.isCompleted == true ? "\(detail), Tamamlandı" : detail)
-    }
-}
-
 extension StudyOutcome {
     var color: Color {
         switch self {

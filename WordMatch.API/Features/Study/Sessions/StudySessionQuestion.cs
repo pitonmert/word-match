@@ -8,6 +8,8 @@ public class StudySessionQuestion
 
     public int Position { get; set; }
 
+    public int? GroupIndex { get; set; }
+
     public int WordId { get; set; }
 
     public VocabularyMasteryDimension Dimension { get; set; }

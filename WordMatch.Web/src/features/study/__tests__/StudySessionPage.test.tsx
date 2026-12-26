@@ -150,6 +150,25 @@ afterEach(() => {
 });
 
 describe("StudySessionPage", () => {
+  it("shows topic progress for a retry before the next group", async () => {
+    renderSession({
+      ...activeSession,
+      topic: { ...topic, introducedWordCount: 6 },
+      firstRoundQuestionCount: 40,
+      question: {
+        ...activeSession.question!,
+        position: 40,
+        groupIndex: 0,
+        isRetry: true,
+      },
+    });
+    expect(await screen.findByText("Yeniden dene")).toBeInTheDocument();
+    expect(screen.getByRole("progressbar")).toHaveAttribute(
+      "aria-valuetext",
+      "6 / 20 kelime",
+    );
+  });
+
   it("keeps the first round summary separate from retries", async () => {
     const user = userEvent.setup();
     const retry = {

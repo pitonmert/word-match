@@ -28,6 +28,9 @@ public sealed class StudyService(
     private bool WantsEndOfSessionRetry =>
         httpContextAccessor.HttpContext?.Request.Query["endOfSessionRetry"].ToString() == "1";
 
+    private bool WantsWholeTopic =>
+        WantsSeparateReview && httpContextAccessor.HttpContext?.Request.Query["wholeTopic"].ToString() == "1";
+
     private bool WantsSeparateReview =>
         WantsEndOfSessionRetry
         && httpContextAccessor.HttpContext?.Request.Query["separateReview"].ToString() == "1";
@@ -845,7 +848,7 @@ public sealed class StudyService(
             throw new StudyConflictException("Bu Study oturumu etkin değil.", SessionChangedCode);
 
         var question = session
-            .Questions.OrderBy(item => item.Position)
+            .Questions.OrderBy(item => item.GroupIndex).ThenBy(item => item.Position)
             .FirstOrDefault(item => item.Outcome is null);
         if (
             question is null
@@ -862,8 +865,7 @@ public sealed class StudyService(
         question.SelectedText = normalizedAnswer;
         question.AnsweredAtUtc = activity;
 
-        if (session.FirstRoundQuestionCount is not int firstRoundCount
-            || question.Position < firstRoundCount)
+        if (!question.IsRetry)
         {
             if (
                 session.FirstRoundQuestionCount is not null
@@ -877,7 +879,7 @@ public sealed class StudyService(
         else if (outcome == StudyOutcome.Correct)
         {
             var original = session.Questions.FirstOrDefault(item =>
-                item.Position < firstRoundCount && item.WordId == question.WordId
+                !item.IsRetry && item.WordId == question.WordId
                 && item.Dimension == question.Dimension && item.IsIntroduction);
             if (
                 original is not null
@@ -909,6 +911,7 @@ public sealed class StudyService(
                 CorrectIndex = question.CorrectIndex,
                 AcceptedAnswersSnapshot = question.AcceptedAnswersSnapshot,
                 IsRetry = true,
+                GroupIndex = question.GroupIndex,
                 IsIntroduction = question.IsIntroduction,
             });
         }
@@ -1242,7 +1245,8 @@ public sealed class StudyService(
                 answeredDimensions,
                 deferredDimensions,
                 excludedQuestions,
-                WantsEndOfSessionRetry ? StudyPlanner.TopicSessionWordLimit : int.MaxValue
+                WantsEndOfSessionRetry ? StudyPlanner.TopicSessionWordLimit : int.MaxValue,
+                WantsWholeTopic
             );
             if (WantsEndOfSessionRetry && !WantsSeparateReview && plan.Count > 0)
             {
@@ -1288,7 +1292,7 @@ public sealed class StudyService(
             ).ToList();
         }
 
-        return planner.CreateReviewPlan(masteries, deferredDimensions, excludedQuestions, now, limit);
+        return planner.CreateReviewPlan(masteries, deferredDimensions, excludedQuestions, now, limit, WantsWholeTopic);
     }
 
     private void AppendQuestions(
@@ -1316,6 +1320,7 @@ public sealed class StudyService(
                     CorrectIndex = snapshot.CorrectIndex,
                     AcceptedAnswersSnapshot = snapshot.AcceptedAnswers,
                     IsIntroduction = planned.IsIntroduction,
+                    GroupIndex = planned.GroupIndex,
                 }
             );
         }
@@ -1732,7 +1737,7 @@ public sealed class StudyService(
             WantsQuestionPackage && (session.FirstRoundQuestionCount is null || WantsEndOfSessionRetry);
         if (includePackage && httpContextAccessor.HttpContext is { } context)
             context.Response.Headers.CacheControl = "no-store";
-        var questions = session.Questions.OrderBy(item => item.Position).ToList();
+        var questions = session.Questions.OrderBy(item => item.GroupIndex).ThenBy(item => item.Position).ToList();
         var answered = questions.Where(item => item.Outcome is not null).ToList();
         var current = questions.FirstOrDefault(item => item.Outcome is null);
         var wordIds = answered.Select(item => item.WordId).Distinct().ToList();
@@ -1821,6 +1826,7 @@ public sealed class StudyService(
                 reviewQuestionCount,
                 canContinue,
                 answered
+                    .Where(item => item.GroupIndex is null || !item.IsRetry)
                     .Select(item => new StudyResultItemResponse(
                         item.WordId,
                         item.Dimension,
@@ -1838,7 +1844,8 @@ public sealed class StudyService(
             includeRevision || includePackage ? Revision(session) : null,
             includePackage
                 ? questions
-                    .Where(item => item.Outcome is null)
+                    .Where(item => item.Outcome is null && (current?.GroupIndex is not int group
+                        || item.GroupIndex <= group + 1))
                     .Select(item => new StudyPackagedQuestionResponse(
                         ToQuestionResponse(item),
                         item.CorrectAnswerSnapshot,
@@ -1847,7 +1854,11 @@ public sealed class StudyService(
                     ))
                     .ToList()
                 : null,
-            session.FirstRoundQuestionCount
+            session.FirstRoundQuestionCount,
+            current?.GroupIndex is int groupIndex
+                ? questions.Count(item => item.GroupIndex == groupIndex && !item.IsRetry)
+                : null,
+            current?.GroupIndex is int currentGroup && questions.Any(item => item.GroupIndex > currentGroup)
         );
     }
 
@@ -1859,6 +1870,8 @@ public sealed class StudyService(
             question.Kind,
             question.PromptSnapshot,
             question.Options ?? [],
-            question.IsIntroduction
+            question.IsIntroduction,
+            question.GroupIndex,
+            question.IsRetry
         );
 }

@@ -33,6 +33,15 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.8.0](https://github.com/pitonmert/word-match/releases/tag/v0.8.0) - 2026-12-26
+
+### Changed
+
+- Keep each topic in one practice session, with retries before the next five words.
+- Space written prompts after multiple choice and prioritize written recall within reinforcement pairs.
+- Show the level and completion percentage on web and iPhone topic cards.
+- Keep one home action on the iPhone completion screen.
+
 ## [v0.7.0](https://github.com/pitonmert/word-match/releases/tag/v0.7.0) - 2026-12-24
 
 ### Changed

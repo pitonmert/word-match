@@ -190,6 +190,7 @@ final class StudyFlowTests: XCTestCase {
 
         let completed = app.descendants(matching: .any)["study.topic.4"]
         XCTAssertTrue((completed.value as? String)?.contains("Tamamlandı") == true)
+        XCTAssertTrue((completed.value as? String)?.contains("A1, yüzde 100, 2 / 2 kelime") == true)
         XCTAssertFalse(app.staticTexts["Tamamlandı"].exists)
     }
 
@@ -386,11 +387,10 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["study.results.continue"].exists)
         _ = try await fixture("reconnect", method: "POST")
         XCTAssertTrue(pending.waitForNonExistence(timeout: 15))
-        XCTAssertTrue(app.buttons["study.results.continue"].waitForExistence(timeout: 5))
         assertSimpleCompletion(in: app)
         XCTAssertEqual(app.staticTexts["Çalışma tamamlandı"].frame.minY, resultY, accuracy: 1)
         XCTAssertEqual(app.buttons["Ana ekrana dön"].frame.midY, homeY, accuracy: 1)
-        XCTAssertGreaterThanOrEqual(pendingViewport - app.scrollViews.firstMatch.frame.height, 56)
+        XCTAssertEqual(pendingViewport, app.scrollViews.firstMatch.frame.height, accuracy: 1)
         let synced = try await counts()
         XCTAssertEqual(synced.answers, 2)
     }
@@ -638,12 +638,12 @@ final class StudyFlowTests: XCTestCase {
         tap("study.option.0", in: app)
         tap("Bitir", in: app)
 
-        XCTAssertTrue(app.buttons["study.results.continue"].waitForExistence(timeout: 12))
-        XCTAssertEqual(app.buttons["study.results.continue"].label, "Devam et")
+        assertSimpleCompletion(in: app)
         XCTAssertFalse(app.buttons["Pekiştir"].exists)
-        tap("study.results.continue", in: app)
-        XCTAssertTrue(app.buttons["study.option.0"].waitForExistence(timeout: 8))
-        XCTAssertEqual(app.staticTexts["study.stage"].label, "Pratik")
+        tap("Ana ekrana dön", in: app)
+        XCTAssertTrue(app.buttons["study.review.tab"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["study.topic.1"].exists)
+        XCTAssertFalse(app.buttons["study.option.0"].exists)
     }
 
     @MainActor
@@ -1149,7 +1149,7 @@ final class StudyFlowTests: XCTestCase {
         assertSimpleCompletion(in: app)
         tap("Ana ekrana dön", in: app)
         XCTAssertTrue(app.buttons["Yeniden dene"].waitForExistence(timeout: 8))
-        XCTAssertFalse(app.buttons["study.results.continue"].isEnabled)
+        XCTAssertFalse(app.buttons["study.results.continue"].exists)
         assertSimpleCompletion(in: app)
         tap("Ana ekrana dön", in: app)
         XCTAssertTrue(app.buttons["Hesap"].waitForExistence(timeout: 8))
@@ -1264,7 +1264,9 @@ final class StudyFlowTests: XCTestCase {
     @MainActor
     private func assertSimpleCompletion(in app: XCUIApplication) {
         XCTAssertFalse(app.buttons["study.results.review"].exists)
+        XCTAssertFalse(app.buttons["study.results.continue"].exists)
         XCTAssertTrue(app.staticTexts["Çalışma tamamlandı"].waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["Devam et"].isHittable)
         XCTAssertTrue(app.buttons["Ana ekrana dön"].exists)
         XCTAssertFalse(app.buttons["study.results.Correct"].exists)
         XCTAssertFalse(app.buttons["study.results.Review"].exists)

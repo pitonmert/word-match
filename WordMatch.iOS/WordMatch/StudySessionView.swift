@@ -45,7 +45,7 @@ struct StudySessionView: View {
                         viewportHeight: scrollHeight - 2 * padding,
                         spacing: 20,
                         // Keep the question and summary anchored when the accessory disappears.
-                        centeringHeight: viewport.size.height - accessoryHeight - 2 * padding
+                        centeringHeight: model.isShowingResults ? nil : viewport.size.height - accessoryHeight - 2 * padding
                     ) {
                         VStack(spacing: 20) {
                             sessionContent
@@ -138,7 +138,7 @@ struct StudySessionView: View {
     }
 
     private var showsSessionAccessory: Bool {
-        if model.isShowingResults { return model.session.summary.canStartTopic }
+        if model.isShowingResults { return false }
         return isDisplayingWrittenQuestion && !dynamicTypeSize.isAccessibilitySize
             && (model.feedback == nil || automaticAdvanceKey != nil) && !model.operationInProgress
     }
@@ -150,6 +150,11 @@ struct StudySessionView: View {
                 .id(model.session.id)
         } else if let question = model.displayedQuestion {
             questionContent(question)
+        } else if model.hasPendingAnswers {
+            VStack(spacing: 16) {
+                ProgressView("Cevaplar eşitleniyor…")
+                Button("Yeniden dene", action: model.requestSync)
+            }
         } else {
             Text("Çalışma artık açık değil.")
         }
@@ -263,8 +268,11 @@ struct StudySessionView: View {
         let isRetry = isDisplayingRetry
         let isReview = !isRetry && (model.session.mode == .review || model.displayedQuestion?.isIntroduction == false)
         let tint = isRetry ? MatchTheme.warning : isReview ? MatchTheme.reinforcement : MatchTheme.muted
-        let total = isRetry ? max(0, progress.totalCount - firstRoundTotal) : firstRoundTotal
-        let answered = isRetry ? max(0, progress.answeredCount - firstRoundTotal) : min(progress.answeredCount, firstRoundTotal)
+        let grouped = model.displayedQuestion?.groupIndex != nil
+        let total = grouped ? (model.session.topic?.wordCount ?? 0)
+            : isRetry ? max(0, progress.totalCount - firstRoundTotal) : firstRoundTotal
+        let answered = grouped ? (model.session.topic?.introducedWordCount ?? 0)
+            : isRetry ? max(0, progress.answeredCount - firstRoundTotal) : min(progress.answeredCount, firstRoundTotal)
         let stage = isRetry ? "Yeniden dene" : isReview ? "Pekiştirme" : "Pratik"
         return HStack(spacing: 12) {
             Button(action: model.close) {
@@ -289,7 +297,7 @@ struct StudySessionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .accessibilityIdentifier(isRetry ? "study.retry.remaining" : "study.stage")
-                    .accessibilityValue("\(total) sorudan \(answered) tanesi cevaplandı")
+                    .accessibilityValue(grouped ? "\(answered) / \(total) kelime" : "\(total) sorudan \(answered) tanesi cevaplandı")
 
                 MatchProgress(count: answered, total: total, tint: tint)
 
@@ -558,7 +566,7 @@ struct StudySessionView: View {
     private var sessionActions: some View {
         if model.isShowingResults {
             Button("Ana ekrana dön", action: model.returnHome)
-                .buttonStyle(PrimaryButtonStyle(isProminent: !model.session.summary.canStartTopic))
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(model.operationInProgress)
         } else if let question = model.displayedQuestion, question.kind == .written {
             Button {
@@ -627,25 +635,14 @@ struct StudySessionView: View {
     }
 
     private func isRetryQuestion(_ question: StudyQuestion?) -> Bool {
+        if let retry = question?.isRetry { return retry }
         guard let question, let firstRoundCount = model.session.firstRoundQuestionCount else { return false }
         return question.position >= firstRoundCount
     }
 
     @ViewBuilder
     private var sessionAccessory: some View {
-        if model.isShowingResults {
-            Group {
-                if showsSessionAccessory {
-                    Button("Devam et") { model.continueStudy() }
-                        .buttonStyle(PrimaryButtonStyle())
-                        .accessibilityIdentifier("study.results.continue")
-                        .disabled(model.operationInProgress || model.needsSync || model.hasPendingAnswers)
-                } else {
-                    PrimaryButtonStyle.labelLayout(Text("Devam et")).hidden()
-                }
-            }
-            .padding(.bottom, 4)
-        } else if let question = model.displayedQuestion, question.kind == .written, !dynamicTypeSize.isAccessibilitySize {
+        if !model.isShowingResults, let question = model.displayedQuestion, question.kind == .written, !dynamicTypeSize.isAccessibilitySize {
             writingSecondaryActions(question, isVisible: showsSessionAccessory)
                 .padding(.bottom, 4)
         }

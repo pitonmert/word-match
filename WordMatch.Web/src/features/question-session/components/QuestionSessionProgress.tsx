@@ -6,11 +6,13 @@ export function QuestionSessionProgress({
   className,
   fillClassName,
   totalCount,
+  valueText,
 }: {
   answeredCount: number;
   className?: string;
   fillClassName?: string;
   totalCount: number;
+  valueText?: string;
 }) {
   const hasTotal = totalCount > 0;
   const progressValue = hasTotal
@@ -32,7 +34,10 @@ export function QuestionSessionProgress({
           aria-valuemax={totalCount}
           aria-valuemin={0}
           aria-valuenow={progressValue}
-          aria-valuetext={`${totalCount} sorudan ${progressValue} tanesi cevaplandı.`}
+          aria-valuetext={
+            valueText ??
+            `${totalCount} sorudan ${progressValue} tanesi cevaplandı.`
+          }
           className={cn(
             "h-full rounded-full transition-[width] duration-300 ease-out",
             fillClassName ?? "bg-primary",

@@ -19,65 +19,69 @@ public sealed class StudyPlanner
         IReadOnlySet<StudyQuestionKey> answeredDimensions,
         IReadOnlySet<VocabularyMasteryDimension> deferredDimensions,
         IReadOnlySet<StudyQuestionKey> excludedQuestions,
-        int wordLimit = int.MaxValue
+        int wordLimit = int.MaxValue,
+        bool wholeTopic = false
     )
     {
         var allowedDimensions = ResolveAllowedDimensions(deferredDimensions);
-        var nextGroup = topicWords
-            .GroupBy(item => item.LearningGroupSortOrder)
-            .OrderBy(group => group.Key)
-            .FirstOrDefault(group =>
-                group.Any(candidate =>
-                    allowedDimensions.Any(dimension =>
-                        !answeredDimensions.Contains(
-                            new StudyQuestionKey(candidate.Word.Id, dimension)
-                        )
-                        && !excludedQuestions.Contains(
-                            new StudyQuestionKey(candidate.Word.Id, dimension)
-                        )
-                    )
-                )
-            );
-        if (nextGroup is null)
-            return [];
-
-        var selected = new List<PlannedStudyQuestion>();
-        var groupWords = nextGroup
+        var eligible = topicWords
+            .OrderBy(item => item.LearningGroupSortOrder)
+            .ThenBy(item => item.WordSortOrder)
             .Where(candidate => allowedDimensions.Any(dimension =>
                 !answeredDimensions.Contains(new StudyQuestionKey(candidate.Word.Id, dimension))
                 && !excludedQuestions.Contains(new StudyQuestionKey(candidate.Word.Id, dimension))))
-            .OrderBy(item => item.WordSortOrder)
-            .Take(wordLimit)
             .ToList();
-        var recognition = VocabularyMasteryDimension.WrittenRecognition;
-        var recall = VocabularyMasteryDimension.WrittenRecall;
-        if (allowedDimensions.Contains(recognition))
+        if (wholeTopic)
         {
-            foreach (var candidate in groupWords)
-                Add(candidate.Word, recognition);
-        }
-
-        if (allowedDimensions.Contains(recall))
-        {
-            var shuffledRecallWords = groupWords
-                .Where(candidate =>
-                    !answeredDimensions.Contains(new StudyQuestionKey(candidate.Word.Id, recall))
-                )
+            return eligible.Chunk(TopicSessionWordLimit).Index()
+                .SelectMany(group => PlanGroup(group.Item, group.Index))
                 .ToList();
-            Shuffle(shuffledRecallWords);
-            foreach (var candidate in shuffledRecallWords)
-                Add(candidate.Word, recall);
         }
 
-        return selected;
+        return PlanGroup(eligible
+            .TakeWhile(item => item.LearningGroupSortOrder == eligible[0].LearningGroupSortOrder)
+            .Take(wordLimit).ToList(), null);
 
-        void Add(Word word, VocabularyMasteryDimension dimension)
+        List<PlannedStudyQuestion> PlanGroup(IReadOnlyList<CurriculumWordCandidate> groupWords, int? groupIndex)
         {
-            var key = new StudyQuestionKey(word.Id, dimension);
-            if (answeredDimensions.Contains(key) || excludedQuestions.Contains(key))
-                return;
+            var selected = new List<PlannedStudyQuestion>();
+            var recognition = VocabularyMasteryDimension.WrittenRecognition;
+            var recall = VocabularyMasteryDimension.WrittenRecall;
+            if (allowedDimensions.Contains(recognition))
+            {
+                foreach (var candidate in groupWords)
+                    Add(candidate.Word, recognition);
+            }
 
-            selected.Add(new PlannedStudyQuestion(word, dimension, true));
+            if (allowedDimensions.Contains(recall))
+            {
+                var shuffledRecallWords = groupWords
+                    .Where(candidate =>
+                        !answeredDimensions.Contains(new StudyQuestionKey(candidate.Word.Id, recall))
+                    )
+                    .ToList();
+                Shuffle(shuffledRecallWords);
+                while (shuffledRecallWords.Count > 0)
+                {
+                    var index = shuffledRecallWords.FindIndex(candidate =>
+                        !selected.TakeLast(2).Any(item => item.Word.Id == candidate.Word.Id));
+                    if (index < 0)
+                        index = 0;
+                    Add(shuffledRecallWords[index].Word, recall);
+                    shuffledRecallWords.RemoveAt(index);
+                }
+            }
+
+            return selected;
+
+            void Add(Word word, VocabularyMasteryDimension dimension)
+            {
+                var key = new StudyQuestionKey(word.Id, dimension);
+                if (answeredDimensions.Contains(key) || excludedQuestions.Contains(key))
+                    return;
+
+                selected.Add(new PlannedStudyQuestion(word, dimension, true, groupIndex));
+            }
         }
     }
 
@@ -86,11 +90,12 @@ public sealed class StudyPlanner
         IReadOnlySet<VocabularyMasteryDimension> deferredDimensions,
         IReadOnlySet<StudyQuestionKey> excludedQuestions,
         DateTimeOffset now,
-        int limit = ReviewSessionSize
+        int limit = ReviewSessionSize,
+        bool recallFirst = false
     )
     {
         var allowedDimensions = ResolveAllowedDimensions(deferredDimensions);
-        return masteries
+        var plan = masteries
             .Where(item =>
                 allowedDimensions.Contains(item.Dimension)
                 && item.NextReviewAtUtc <= now
@@ -103,6 +108,25 @@ public sealed class StudyPlanner
             .Take(limit)
             .Select(item => new PlannedStudyQuestion(item.Word, item.Dimension, false))
             .ToList();
+        if (!recallFirst)
+            return plan;
+
+        var ordered = new List<PlannedStudyQuestion>();
+        while (plan.Count > 0)
+        {
+            var index = plan.FindIndex(item =>
+                !ordered.TakeLast(2).Any(previous => previous.Word.Id == item.Word.Id)
+                && (item.Dimension == VocabularyMasteryDimension.WrittenRecall
+                    || !plan.Any(other => other.Word.Id == item.Word.Id
+                        && other.Dimension == VocabularyMasteryDimension.WrittenRecall)));
+            if (index < 0)
+                index = plan.FindIndex(item => item.Dimension == VocabularyMasteryDimension.WrittenRecall);
+            if (index < 0)
+                index = 0;
+            ordered.Add(plan[index]);
+            plan.RemoveAt(index);
+        }
+        return ordered;
     }
 
     public static IReadOnlyList<VocabularyMasteryDimension> ResolveAllowedDimensions(
@@ -140,5 +164,6 @@ public sealed record CurriculumWordCandidate(
 public sealed record PlannedStudyQuestion(
     Word Word,
     VocabularyMasteryDimension Dimension,
-    bool IsIntroduction
+    bool IsIntroduction,
+    int? GroupIndex = null
 );

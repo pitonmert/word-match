@@ -136,11 +136,6 @@ final class StudySessionModel {
         }
     }
 
-    func continueStudy() {
-        guard !hasPendingAnswers, isShowingResults, session.summary.canStartTopic else { return }
-        mutate { [self] in try apply(await client.continueStudy(after: session.id)) }
-    }
-
     func returnHome() {
         guard isShowingResults, !operationInProgress else { return }
         if needsSync || hasPendingAnswers {

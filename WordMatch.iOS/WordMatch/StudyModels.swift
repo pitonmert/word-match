@@ -154,6 +154,8 @@ struct StudyQuestion: Codable, Sendable {
     let prompt: String
     let options: [String]
     let isIntroduction: Bool?
+    var groupIndex: Int? = nil
+    var isRetry: Bool? = nil
 
     enum Kind: String, Codable, Sendable {
         case multipleChoice = "MultipleChoice"
@@ -208,7 +210,6 @@ struct StudySummary: Codable, Sendable {
     let canContinue: Bool
     var reviewQuestionCount: Int? = nil
     var canContinueTopic: Bool? = nil
-    var canStartTopic: Bool { canContinueTopic ?? canContinue }
     let results: [Result]
 
     struct Result: Codable, Sendable {
@@ -232,7 +233,7 @@ struct StudyPackagedQuestion: Codable, Sendable {
             question: StudyQuestion(
                 position: position, wordId: question.wordId, dimension: question.dimension,
                 kind: question.kind, prompt: question.prompt, options: question.options,
-                isIntroduction: question.isIntroduction
+                isIntroduction: question.isIntroduction, groupIndex: question.groupIndex, isRetry: true
             ),
             correctAnswer: correctAnswer, correctIndex: correctIndex, acceptedAnswers: acceptedAnswers
         )

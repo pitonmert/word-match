@@ -9,6 +9,50 @@ public class StudyPlannerTests
     private static readonly HashSet<VocabularyMasteryDimension> NoDeferrals = [];
     private static readonly HashSet<StudyQuestionKey> NoQuestionExclusions = [];
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(5)]
+    [InlineData(6)]
+    [InlineData(10)]
+    [InlineData(86)]
+    public void WholeTopicPlansEveryWordWithSpacedRecall(int count)
+    {
+        var plan = new StudyPlanner().CreateTopicPlan(
+            CreateCandidates(count), NoQuestionExclusions, NoDeferrals, NoQuestionExclusions, wholeTopic: true);
+        Assert.Equal(count * 2, plan.Count);
+        foreach (var group in plan.GroupBy(item => item.GroupIndex))
+        {
+            var questions = group.ToList();
+            Assert.InRange(questions.Count, 2, 10);
+            for (var index = 0; index < questions.Count / 2; index++)
+            {
+                var first = questions[index];
+                var recall = questions.FindLastIndex(item => item.Word.Id == first.Word.Id);
+                Assert.Equal(VocabularyMasteryDimension.WrittenRecognition, first.Dimension);
+                Assert.Equal(VocabularyMasteryDimension.WrittenRecall, questions[recall].Dimension);
+                if (questions.Count >= 6)
+                    Assert.True(recall - index >= 3);
+            }
+        }
+    }
+
+    [Fact]
+    public void ReviewPrioritizesRecallOnlyWithinTheDueSelection()
+    {
+        var words = CreateCandidates(3);
+        var due = words.SelectMany(word => StudyPlanner.SupportedDimensions.Select(
+            dimension => CreateMastery(word.Word, dimension, Now.AddMinutes(-1)))).ToArray();
+        var plan = new StudyPlanner().CreateReviewPlan(
+            due, NoDeferrals, NoQuestionExclusions, Now, recallFirst: true);
+        Assert.Equal(6, plan.Count);
+        foreach (var word in words)
+        {
+            var pair = plan.Where(item => item.Word.Id == word.Word.Id).ToList();
+            Assert.Equal(VocabularyMasteryDimension.WrittenRecall, pair[0].Dimension);
+            Assert.Equal(VocabularyMasteryDimension.WrittenRecognition, pair[1].Dimension);
+        }
+    }
+
     [Fact]
     public void TopicSessionPlansBothRoundsForTheFirstIncompleteLearningGroup()
     {

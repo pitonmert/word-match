@@ -60,6 +60,8 @@ const studyQuestionSchema = z.object({
   kind: z.enum(["MultipleChoice", "Written"]),
   prompt: z.string(),
   options: z.array(z.string()),
+  groupIndex: z.number().int().nullish(),
+  isRetry: z.boolean().optional(),
   isIntroduction: z.boolean(),
 });
 export type StudyQuestion = z.infer<typeof studyQuestionSchema>;
@@ -121,7 +123,7 @@ export const studyOverviewQueryKey = ["study", "overview"] as const;
 
 export function fetchStudyOverview(signal?: AbortSignal) {
   return apiRequest(
-    "/api/study?endOfSessionRetry=1&separateReview=1&reviewQueue=1&answeredHome=1",
+    "/api/study?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1&answeredHome=1",
     studyOverviewSchema,
     {
       signal,
@@ -161,7 +163,7 @@ export function startStudySession({
   replaceActiveSession?: boolean;
 }) {
   const path =
-    "/api/study-sessions?endOfSessionRetry=1&separateReview=1&reviewQueue=1";
+    "/api/study-sessions?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1";
   const options = {
     method: "POST" as const,
     body: { mode, curriculumTopicId, replaceActiveSession },
@@ -173,7 +175,7 @@ export function startStudySession({
 
 export function continueStudySession() {
   return apiRequest(
-    "/api/study-sessions/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1",
+    "/api/study-sessions/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1",
     studySessionSchema,
     {
       method: "POST",
@@ -184,7 +186,7 @@ export function continueStudySession() {
 /** Transfers the currently open Study work to this browser. */
 export function takeOverStudySession() {
   return apiRequest(
-    "/api/study-sessions/takeover?endOfSessionRetry=1&separateReview=1&reviewQueue=1",
+    "/api/study-sessions/takeover?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1",
     studySessionSchema,
     {
       method: "POST",
@@ -196,7 +198,7 @@ export function continueAfterStudySession(
   sessionId: string,
   mode: StudySessionMode = "Topic",
 ) {
-  const path = `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1&nextMode=${mode}`;
+  const path = `/api/study-sessions/${sessionId}/continue?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1&nextMode=${mode}`;
   const options = { method: "POST" as const };
   return mode === "Review"
     ? startReviewBatch(path, options)
@@ -205,7 +207,7 @@ export function continueAfterStudySession(
 
 export function fetchStudySession(sessionId: string, signal?: AbortSignal) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}?endOfSessionRetry=1&separateReview=1&reviewQueue=1`,
+    `/api/study-sessions/${sessionId}?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1`,
     studySessionSchema,
     {
       signal,
@@ -221,7 +223,7 @@ export function answerStudyQuestion(
   writtenAnswer: string | null,
 ) {
   return apiRequest(
-    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1&separateReview=1&reviewQueue=1`,
+    `/api/study-sessions/${sessionId}/answers?endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1`,
     studyAnswerSchema,
     {
       method: "POST",

@@ -147,13 +147,13 @@ describe("StudyHomePage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("A1")).toBeInTheDocument();
     expect(screen.queryByText("Sıradaki konu")).not.toBeInTheDocument();
-    expect(screen.getByText("3 / 11 kelime")).toBeInTheDocument();
+    expect(screen.getByText("%27")).toBeInTheDocument();
     expect(screen.queryByText("İlerleme")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Başla" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Tüm Konular" })).toBeEnabled();
   });
 
-  it("shows completed progress and explains words with a next step", async () => {
+  it("shows percentage and preserves the accessible word count", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue(overview);
     renderHome();
 
@@ -164,10 +164,12 @@ describe("StudyHomePage", () => {
     expect(
       screen.queryByTestId("recognition-progress"),
     ).not.toBeInTheDocument();
-    expect(screen.getByText("2 kelimeyi yazman kaldı")).toBeInTheDocument();
+    expect(
+      screen.queryByText("2 kelimeyi yazman kaldı"),
+    ).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuetext",
-      "3 / 11 kelime.",
+      "Yüzde 27, 3 / 11 kelime.",
     );
   });
 

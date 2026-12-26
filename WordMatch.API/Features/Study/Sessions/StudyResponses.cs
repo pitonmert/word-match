@@ -50,7 +50,9 @@ public sealed record StudyQuestionResponse(
     StudyQuestionKind Kind,
     string Prompt,
     IReadOnlyList<string> Options,
-    bool IsIntroduction
+    bool IsIntroduction,
+    int? GroupIndex = null,
+    bool IsRetry = false
 );
 
 public sealed record StudyPackagedQuestionResponse(
@@ -101,7 +103,9 @@ public sealed record StudySessionResponse(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         IReadOnlyList<StudyPackagedQuestionResponse>? QuestionPackage = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        int? FirstRoundQuestionCount = null
+        int? FirstRoundQuestionCount = null,
+    int? GroupFirstRoundCount = null,
+    bool HasNextGroup = false
 );
 
 public sealed record StudyAnswerResponse(

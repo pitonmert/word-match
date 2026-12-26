@@ -600,10 +600,6 @@ struct StudyHomeView: View {
         }
     }
 
-    private var detailLines: Int {
-        dynamicTypeSize.isAccessibilitySize ? 4 : 2
-    }
-
     @ViewBuilder
     private func topicCard(id: Int, action: StudyNextAction?, topic: StudyTopic?, compact: Bool,
                            isPreview: Bool = false, hasReviewWork: Bool = false, emptyTitle: String? = nil) -> some View {
@@ -611,11 +607,11 @@ struct StudyHomeView: View {
         let title = topic?.title ?? emptyTitle ?? "Çalışma"
         let isSelected = selectedID == id
         let isCompleted = topic?.isCompleted == true
-        let progressDescription = topic.map { "\(title), \($0.introducedWordCount) / \($0.wordCount) kelime" }
+        let percentage = topic.map { $0.wordCount > 0 ? min(100, $0.introducedWordCount * 100 / $0.wordCount) : 0 } ?? 0
+        let progressDescription = topic.map { "\(title), \($0.level), yüzde \(percentage), \($0.introducedWordCount) / \($0.wordCount) kelime" }
             ?? title
         let content = VStack(spacing: compact ? 10 : 16) {
             HStack {
-                Spacer(minLength: 0)
                 Text(topic?.level ?? "A1")
                     .font(.subheadline.bold())
                     .fixedSize()
@@ -624,6 +620,12 @@ struct StudyHomeView: View {
                     .background(MatchTheme.canvas, in: Capsule())
                     .opacity(topic == nil ? 0 : 1)
                     .accessibilityHidden(topic == nil)
+                Spacer(minLength: 0)
+                Text("%\(percentage)")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .opacity(topic == nil ? 0 : 1)
             }
             .foregroundStyle(MatchTheme.muted)
 
@@ -644,10 +646,8 @@ struct StudyHomeView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
 
-            TopicProgress(
-                topic: topic,
-                detailLines: detailLines
-            )
+            MatchProgress(count: topic?.introducedWordCount ?? 0, total: topic?.wordCount ?? 0)
+                .opacity(topic == nil ? 0 : 1)
         }
         .padding(compact ? 16 : 24)
         .frame(maxWidth: .infinity)

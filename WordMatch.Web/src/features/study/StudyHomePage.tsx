@@ -191,14 +191,21 @@ export default function StudyHomePage() {
               {actionTopic ? (
                 <section aria-label="Konu özeti" className="grid gap-6">
                   <header className="grid justify-items-center gap-2 text-center">
-                    <p className="type-label text-muted-foreground">
-                      {actionTopic.level}
-                    </p>
+                    <div className="type-label flex w-full justify-between text-muted-foreground">
+                      <span>{actionTopic.level}</span>
+                      <span className="tabular-nums">
+                        %{topicPercentage(actionTopic)}
+                      </span>
+                    </div>
                     <h1 className="type-page-title">
                       {getTopicLabel(actionTopic.topic)}
                     </h1>
                   </header>
-                  <TopicProgress topic={actionTopic} />
+                  <TopicProgressBar
+                    ariaLabel="Konu ilerlemesi"
+                    showTestIds
+                    topic={actionTopic}
+                  />
                 </section>
               ) : (
                 <header className="grid justify-items-center gap-1 text-center">
@@ -448,25 +455,10 @@ function TopicSelection({
   );
 }
 
-function TopicProgress({ topic }: { topic: StudyTopic }) {
-  const nextStepCount = Math.max(
-    0,
-    topic.recognitionWordCount - topic.introducedWordCount,
-  );
-
-  return (
-    <section aria-label="Konu ilerlemesi" className="grid gap-2">
-      <TopicProgressBar ariaLabel="Konu ilerlemesi" showTestIds topic={topic} />
-      <p className="type-helper text-center text-muted-foreground tabular-nums">
-        {formatTopicCompletion(topic)}
-      </p>
-      {nextStepCount > 0 ? (
-        <p className="type-helper text-center text-muted-foreground">
-          {nextStepCount} kelimeyi yazman kaldı
-        </p>
-      ) : null}
-    </section>
-  );
+function topicPercentage(topic: StudyTopic) {
+  return topic.wordCount === 0
+    ? 0
+    : Math.floor((topic.introducedWordCount * 100) / topic.wordCount);
 }
 
 function TopicNavigation({
@@ -539,10 +531,7 @@ function TopicProgressBar({
   showTestIds?: boolean;
   topic: StudyTopic;
 }) {
-  const completedPercentage =
-    topic.wordCount === 0
-      ? 0
-      : Math.round((topic.introducedWordCount / topic.wordCount) * 100);
+  const completedPercentage = topicPercentage(topic);
 
   return (
     <div
@@ -550,7 +539,7 @@ function TopicProgressBar({
       aria-valuemax={topic.wordCount}
       aria-valuemin={0}
       aria-valuenow={topic.introducedWordCount}
-      aria-valuetext={`${formatTopicCompletion(topic)}.`}
+      aria-valuetext={`Yüzde ${completedPercentage}, ${formatTopicCompletion(topic)}.`}
       className="h-1.5 overflow-hidden rounded-full bg-muted"
       role="progressbar"
     >

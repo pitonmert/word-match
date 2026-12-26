@@ -448,6 +448,9 @@ namespace WordMatch.API.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("GroupIndex")
+                        .HasColumnType("integer");
+
                     b.Property<bool>("IsIntroduction")
                         .HasColumnType("boolean");
 

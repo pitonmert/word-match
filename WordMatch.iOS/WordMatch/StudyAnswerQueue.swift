@@ -24,18 +24,25 @@ final class StudyAnswerQueue {
         var remainingQuestions: ArraySlice<StudyPackagedQuestion> {
             var projected = questions[...]
             if let first = confirmed.question {
-                projected = projected.drop(while: { $0.question.position < first.position })
+                projected = projected.drop(while: { !$0.question.matches(first) })
             } else {
                 projected = projected.dropFirst(projected.count)
             }
+            var nextPosition = confirmed.progress.totalCount
             for answer in pending {
                 guard let current = projected.first, current.question.matches(answer.question) else {
                     break
                 }
                 projected.removeFirst()
                 if confirmed.firstRoundQuestionCount != nil, answer.result.outcome != .correct {
-                    let lastPosition = projected.last?.question.position ?? current.question.position
-                    projected.append(current.repeated(at: lastPosition + 1))
+                    let retry = current.repeated(at: nextPosition)
+                    nextPosition += 1
+                    if let group = current.question.groupIndex,
+                       let nextGroup = projected.firstIndex(where: { $0.question.groupIndex != group }) {
+                        projected.insert(retry, at: nextGroup)
+                    } else {
+                        projected.append(retry)
+                    }
                 }
             }
             return projected
@@ -97,17 +104,33 @@ final class StudyAnswerQueue {
         guard let checkpoint, checkpoint.confirmed.id == id else { return nil }
         let confirmed = checkpoint.confirmed
         guard !checkpoint.pending.isEmpty else { return confirmed }
-        let results = confirmed.summary.results + checkpoint.pending.map(\.result)
+        let results = confirmed.summary.results + checkpoint.pending
+            .filter { $0.question.groupIndex == nil || $0.question.isRetry != true }.map(\.result)
         let remaining = checkpoint.remainingQuestions
         let next = remaining.first?.question
+        let grouped = confirmed.question?.groupIndex != nil
+        let pending = checkpoint.pending
+        let total = confirmed.progress.totalCount + pending.filter { $0.result.outcome != .correct }.count
+        let answered = confirmed.progress.answeredCount + pending.count
+        let completed = next == nil && !grouped
+        var topic = confirmed.topic
+        if grouped, let original = confirmed.topic {
+            let outstanding = Set(remaining.map { $0.question.wordId })
+            let newlyCompleted = Set(pending.map { $0.question.wordId }).subtracting(outstanding)
+            topic = StudyTopic(
+                id: original.id, isCompleted: false, level: original.level, topic: original.topic,
+                introducedWordCount: min(original.wordCount, original.introducedWordCount + newlyCompleted.count),
+                recognitionWordCount: original.recognitionWordCount, wordCount: original.wordCount
+            )
+        }
         return StudySession(
-            sessionId: id, status: next == nil ? .completed : .active, mode: confirmed.mode,
-            topic: confirmed.topic,
+            sessionId: id, status: completed ? .completed : .active, mode: confirmed.mode,
+            topic: topic,
             progress: StudySession.Progress(
-                answeredCount: results.count, totalCount: results.count + remaining.count,
-                correctCount: results.filter { $0.outcome == .correct }.count,
-                reviewCount: results.filter { $0.outcome == .review }.count,
-                wrongCount: results.filter { $0.outcome == .wrong }.count
+                answeredCount: answered, totalCount: grouped ? total : answered + remaining.count,
+                correctCount: confirmed.progress.correctCount + pending.filter { $0.result.outcome == .correct }.count,
+                reviewCount: confirmed.progress.reviewCount + pending.filter { $0.result.outcome == .review }.count,
+                wrongCount: confirmed.progress.wrongCount + pending.filter { $0.result.outcome == .wrong }.count
             ),
             question: next, summary: StudySummary(canContinue: false, results: results),
             revision: confirmed.revision, questionPackage: nil,

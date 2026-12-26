@@ -64,6 +64,7 @@ final class APIClient {
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
             URLQueryItem(name: "separateReview", value: "1"),
             URLQueryItem(name: "reviewQueue", value: "1"),
+            URLQueryItem(name: "wholeTopic", value: "1"),
             URLQueryItem(name: "answeredHome", value: "1"),
         ]))
         return try decode(StudyOverview.self, from: await send(request))
@@ -138,12 +139,6 @@ final class APIClient {
         encoder.dateEncodingStrategy = .iso8601
         let url = studySessionURL(report.sessionId).appending(path: "reports")
         _ = try await mutate(url, body: encoder.encode(report))
-    }
-
-    func continueStudy(after sessionID: UUID) async throws -> StudySession {
-        let url = questionPackageURL(studySessionURL(sessionID).appending(path: "continue"))
-            .appending(queryItems: [URLQueryItem(name: "nextMode", value: "Topic")])
-        return try decode(StudySession.self, from: await mutate(url))
     }
 
     func releaseResults(sessionID: UUID) async throws {
@@ -235,6 +230,7 @@ final class APIClient {
             URLQueryItem(name: "endOfSessionRetry", value: "1"),
             URLQueryItem(name: "separateReview", value: "1"),
             URLQueryItem(name: "reviewQueue", value: "1"),
+            URLQueryItem(name: "wholeTopic", value: "1"),
         ])
     }
 

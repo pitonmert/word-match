@@ -15,6 +15,82 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
     private static int _clientNumber;
 
     [Fact]
+    public async Task WholeTopicFinishesRetriesBeforeAdvancingAndKeepsFirstAttempts()
+    {
+        IAsyncLifetime isolated = new WordMatchApiFactory();
+        await isolated.InitializeAsync();
+        try
+        {
+            await CheckWholeTopicAsync((WordMatchApiFactory)isolated);
+        }
+        finally
+        {
+            await isolated.DisposeAsync();
+        }
+    }
+
+    private async Task CheckWholeTopicAsync(WordMatchApiFactory isolated)
+    {
+        using var client = isolated.CreateClient();
+        await RegisterAsync(client);
+        await using var scope = isolated.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var topic = new CurriculumTopic { Level = WordLevel.B2, Topic = WordTopic.General, SortOrder = 1 };
+        for (var index = 1; index <= 10; index++)
+        {
+            topic.Words.Add(new CurriculumTopicWord
+            {
+                SortOrder = index,
+                Word = new Word
+                {
+                    English = $"groupword{index}", TurkishTranslations = [$"grup{index}"],
+                    Level = topic.Level, Topic = topic.Topic, PartOfSpeech = WordPartOfSpeech.Noun,
+                },
+            });
+        }
+        db.CurriculumTopics.Add(topic);
+        await db.SaveChangesAsync();
+
+        const string options = "?questionPackage=1&endOfSessionRetry=1&separateReview=1&reviewQueue=1&wholeTopic=1";
+        var session = await ReadJsonAsync(await PostAsync(client, "/api/study-sessions" + options,
+            new { mode = "Topic", curriculumTopicId = topic.Id }));
+        var url = $"/api/study-sessions/{session.GetProperty("sessionId").GetGuid()}";
+        for (var index = 0; index < 23; index++)
+        {
+            var item = session.GetProperty("questionPackage")[0];
+            var question = item.GetProperty("question");
+            var position = question.GetProperty("position").GetInt32();
+            Assert.Equal(index < 13 ? 0 : 1, question.GetProperty("groupIndex").GetInt32());
+            Assert.Equal(index is >= 10 and < 13, question.GetProperty("isRetry").GetBoolean());
+            if (index == 10)
+                Assert.Equal(3, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+            if (index == 13)
+                Assert.Equal(5, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+            var choice = item.GetProperty("correctIndex");
+            var reveal = index == 1;
+            var wrong = index is 0 or 10;
+            var answer = new
+            {
+                position,
+                wordId = question.GetProperty("wordId").GetInt32(),
+                selectedIndex = reveal || choice.ValueKind == JsonValueKind.Null ? (int?)null
+                    : wrong ? (choice.GetInt32() + 1) % question.GetProperty("options").GetArrayLength()
+                    : choice.GetInt32(),
+                writtenAnswer = choice.ValueKind == JsonValueKind.Null
+                    ? item.GetProperty("acceptedAnswers")[0].GetString() : null,
+                expectedRevision = session.GetProperty("revision").GetString(),
+            };
+            var receipt = await ReadJsonAsync(await PostAsync(client, url + "/answers" + options, answer));
+            Assert.Equal(index == 22, receipt.GetProperty("isComplete").GetBoolean());
+            session = receipt.GetProperty("session");
+            if (index == 10)
+                session = await client.GetFromJsonAsync<JsonElement>(url + options);
+        }
+        Assert.Equal(10, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+        Assert.Equal(20, session.GetProperty("summary").GetProperty("results").GetArrayLength());
+    }
+
+    [Fact]
     public async Task OverviewRequiresAuthenticationAndStartsAtTheFirstCurriculumTopic()
     {
         using var anonymous = CreateClient();
