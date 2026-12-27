@@ -9,6 +9,7 @@ public sealed record StudyTopicResponse(
     WordTopic Topic,
     int IntroducedWordCount,
     int RecognitionWordCount,
+    int WrittenRecallWordCount,
     int WordCount,
     bool IsCompleted
 );

@@ -62,6 +62,11 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
             var position = question.GetProperty("position").GetInt32();
             Assert.Equal(index < 13 ? 0 : 1, question.GetProperty("groupIndex").GetInt32());
             Assert.Equal(index is >= 10 and < 13, question.GetProperty("isRetry").GetBoolean());
+            if (index == 5)
+            {
+                Assert.Equal(3, session.GetProperty("topic").GetProperty("recognitionWordCount").GetInt32());
+                Assert.Equal(0, session.GetProperty("topic").GetProperty("writtenRecallWordCount").GetInt32());
+            }
             if (index == 10)
                 Assert.Equal(3, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
             if (index == 13)
@@ -87,6 +92,7 @@ public class StudyEndpointsTests(WordMatchApiFactory factory) : IClassFixture<Wo
                 session = await client.GetFromJsonAsync<JsonElement>(url + options);
         }
         Assert.Equal(10, session.GetProperty("topic").GetProperty("introducedWordCount").GetInt32());
+        Assert.Equal(10, session.GetProperty("topic").GetProperty("writtenRecallWordCount").GetInt32());
         Assert.Equal(20, session.GetProperty("summary").GetProperty("results").GetArrayLength());
     }
 

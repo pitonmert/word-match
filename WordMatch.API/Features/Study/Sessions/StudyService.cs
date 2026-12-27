@@ -69,10 +69,6 @@ public sealed class StudyService(
         var topics = await LoadCurriculumTopicsAsync(cancellationToken);
         var answeredDimensions = await LoadAnsweredDimensionsAsync(userId, cancellationToken);
         var completedWordIds = GetCompletedWordIds(answeredDimensions);
-        var recognitionWordIds = GetAnsweredWordIds(
-            answeredDimensions,
-            VocabularyMasteryDimension.WrittenRecognition
-        );
         var now = timeProvider.GetUtcNow();
         var pausedDimensions = await LoadPausedDimensionsAsync(userId, now, cancellationToken);
         var activeTopics = topics
@@ -141,7 +137,7 @@ public sealed class StudyService(
             ? null
             : new StudyPendingResultsResponse(
                 continuationReservation.CurriculumTopic is { } completedTopic
-                    ? ToTopicResponse(completedTopic, completedWordIds, recognitionWordIds)
+                    ? ToTopicResponse(completedTopic, completedWordIds, answeredDimensions)
                     : null
             );
         var nextAction =
@@ -153,7 +149,7 @@ public sealed class StudyService(
                     isSessionAvailable ? session.Id : null,
                     nextActionTopic is null
                         ? null
-                        : ToTopicResponse(nextActionTopic, completedWordIds, recognitionWordIds),
+                        : ToTopicResponse(nextActionTopic, completedWordIds, answeredDimensions),
                     pendingResults,
                     activeSession is null ? null : activeHasAnswers
                 )
@@ -161,13 +157,13 @@ public sealed class StudyService(
             : new StudyNextActionResponse(
                 StudyNextActionKind.StartTopic,
                 null,
-                ToTopicResponse(plannableTopic, completedWordIds, recognitionWordIds)
+                ToTopicResponse(plannableTopic, completedWordIds, answeredDimensions)
             );
 
         return new StudyOverviewResponse(
             curriculumTopic is null
                 ? null
-                : ToTopicResponse(curriculumTopic, completedWordIds, recognitionWordIds),
+                : ToTopicResponse(curriculumTopic, completedWordIds, answeredDimensions),
             curriculumTopic is null,
             canStartReview
                 ? await CountReviewQuestionsAsync(
@@ -185,11 +181,11 @@ public sealed class StudyService(
                     group.Key,
                     group
                         .OrderBy(item => item.SortOrder)
-                        .Select(item => ToTopicResponse(item, completedWordIds, recognitionWordIds))
+                        .Select(item => ToTopicResponse(item, completedWordIds, answeredDimensions))
                         .ToList()
                 ))
                 .ToList(),
-            homeTopic is null ? null : ToTopicResponse(homeTopic, completedWordIds, recognitionWordIds),
+            homeTopic is null ? null : ToTopicResponse(homeTopic, completedWordIds, answeredDimensions),
             suspended.Where(item => item.CurriculumTopicId.HasValue)
                 .Select(item => item.CurriculumTopicId!.Value).ToList(),
             !WantsQueuedReview && suspended.Any(item => item.Mode == StudySessionMode.Review)
@@ -1408,17 +1404,21 @@ public sealed class StudyService(
     private static StudyTopicResponse ToTopicResponse(
         CurriculumTopic topic,
         IReadOnlySet<int> completedWordIds,
-        IReadOnlySet<int> recognitionWordIds
+        IReadOnlySet<StudyQuestionKey> answeredDimensions
     )
     {
         var introduced = topic.Words.Count(item => completedWordIds.Contains(item.WordId));
-        var recognition = topic.Words.Count(item => recognitionWordIds.Contains(item.WordId));
+        var recognition = topic.Words.Count(item => answeredDimensions.Contains(
+            new StudyQuestionKey(item.WordId, VocabularyMasteryDimension.WrittenRecognition)));
+        var recall = topic.Words.Count(item => answeredDimensions.Contains(
+            new StudyQuestionKey(item.WordId, VocabularyMasteryDimension.WrittenRecall)));
         return new StudyTopicResponse(
             topic.Id,
             topic.Level,
             topic.Topic,
             introduced,
             recognition,
+            recall,
             topic.Words.Count,
             topic.Words.Count > 0 && introduced == topic.Words.Count
         );
@@ -1499,15 +1499,6 @@ public sealed class StudyService(
                     answeredDimensions.Contains(new StudyQuestionKey(wordId, dimension))
                 )
             )
-            .ToHashSet();
-
-    private static HashSet<int> GetAnsweredWordIds(
-        IReadOnlySet<StudyQuestionKey> answeredDimensions,
-        VocabularyMasteryDimension dimension
-    ) =>
-        answeredDimensions
-            .Where(item => item.Dimension == dimension)
-            .Select(item => item.WordId)
             .ToHashSet();
 
     private async Task<int> CountReviewQuestionsAsync(
@@ -1751,13 +1742,9 @@ public sealed class StudyService(
 
         var answeredDimensions = await LoadAnsweredDimensionsAsync(userId, cancellationToken);
         var completedWordIds = GetCompletedWordIds(answeredDimensions);
-        var recognitionWordIds = GetAnsweredWordIds(
-            answeredDimensions,
-            VocabularyMasteryDimension.WrittenRecognition
-        );
         var topic = session.CurriculumTopic is null
             ? null
-            : ToTopicResponse(session.CurriculumTopic, completedWordIds, recognitionWordIds);
+            : ToTopicResponse(session.CurriculumTopic, completedWordIds, answeredDimensions);
         var reviewQuestionCount = 0;
         var canContinue = false;
         var canContinueTopic = false;

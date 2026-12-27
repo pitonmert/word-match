@@ -65,7 +65,15 @@ struct StudyTopic: Codable, Sendable {
     let topic: String
     let introducedWordCount: Int
     let recognitionWordCount: Int
+    var writtenRecallWordCount: Int? = nil
     let wordCount: Int
+
+    var questionCount: Int { wordCount * 2 }
+    var correctQuestionCount: Int {
+        recognitionWordCount + (writtenRecallWordCount ?? introducedWordCount)
+    }
+    var percentage: Int { questionCount == 0 ? 0 : correctQuestionCount * 100 / questionCount }
+    var progressLabel: String { "\(correctQuestionCount) / \(questionCount) soru" }
 
     var title: String {
         Self.title(for: topic)

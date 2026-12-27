@@ -21,6 +21,9 @@ struct StudyHomeView: View {
     @State private var showsReviewPanel = false
     @State private var openedSession: StudySession?
     @State private var isRefreshing = false
+    @State private var lastClosedTopicID: Int?
+    @State private var navigationRevision = 0
+    @State private var refreshAfterSync = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -56,6 +59,7 @@ struct StudyHomeView: View {
                 reviewFooter
             }
         }
+        .onChange(of: selectedID) { _, _ in navigationRevision += 1 }
         .onChange(of: canOfferReview) { _, available in
             if !available { showsReviewPanel = false }
         }
@@ -65,8 +69,10 @@ struct StudyHomeView: View {
             if phase == .active { Task { await refresh() } }
         }
         .onChange(of: answerQueue.hasPendingAnswers) { _, pending in
-            if !pending, case .ready(let overview) = state,
-               overview.reviewWork != nil || overview.nextAction?.hasAnswers == false {
+            guard !pending, openedSession == nil else { return }
+            if isRefreshing {
+                refreshAfterSync = true
+            } else {
                 Task { await refresh() }
             }
         }
@@ -102,7 +108,10 @@ struct StudyHomeView: View {
                 client: client,
                 answerQueue: answerQueue,
                 reportQueue: reportQueue,
-                onClose: { openedSession = nil },
+                onClose: {
+                    lastClosedTopicID = session.topic?.id
+                    openedSession = nil
+                },
                 onSessionExpired: expireSession
             )
         }
@@ -136,7 +145,7 @@ struct StudyHomeView: View {
     }
 
     private var isBusy: Bool {
-        isRefreshing || isOpeningSession || isSigningOut
+        isOpeningSession || isSigningOut
     }
 
     private enum ReviewAction: CaseIterable, Hashable {
@@ -388,7 +397,7 @@ struct StudyHomeView: View {
         let topicAction = hasReviewWork ? nil : action
         let homeTopic = homeTopic(for: overview)
         let topics = overview.levels.flatMap(\.topics)
-        let cards = Self.cards(topics, including: homeTopic)
+        let cards = Self.cards(topics, including: homeTopic).map(displayTopic)
         let topicsByID = Dictionary(uniqueKeysWithValues: cards.compactMap { topic in
             topic.id.map { ($0, topic) }
         })
@@ -457,7 +466,7 @@ struct StudyHomeView: View {
                 .scrollIndicators(.hidden)
                 .scrollDisabled(isBusy)
                 .accessibilityIdentifier("study.topics")
-                .task(id: homeID) {
+                .task {
                     // Target the server-selected card after the scroll view has mounted.
                     await Task.yield()
                     guard !Task.isCancelled else { return }
@@ -537,7 +546,7 @@ struct StudyHomeView: View {
                                     HStack {
                                         VStack(alignment: .leading) {
                                             Text(topic.title).foregroundStyle(MatchTheme.ink)
-                                            Text("\(topic.introducedWordCount) / \(topic.wordCount) kelime")
+                                            Text(displayTopic(topic).progressLabel)
                                                 .font(.caption).foregroundStyle(MatchTheme.muted)
                                         }
                                         Spacer()
@@ -607,8 +616,8 @@ struct StudyHomeView: View {
         let title = topic?.title ?? emptyTitle ?? "Çalışma"
         let isSelected = selectedID == id
         let isCompleted = topic?.isCompleted == true
-        let percentage = topic.map { $0.wordCount > 0 ? min(100, $0.introducedWordCount * 100 / $0.wordCount) : 0 } ?? 0
-        let progressDescription = topic.map { "\(title), \($0.level), yüzde \(percentage), \($0.introducedWordCount) / \($0.wordCount) kelime" }
+        let percentage = topic?.percentage ?? 0
+        let progressDescription = topic.map { "\(title), \($0.level), yüzde \(percentage), \($0.progressLabel)" }
             ?? title
         let content = VStack(spacing: compact ? 10 : 16) {
             HStack {
@@ -646,7 +655,7 @@ struct StudyHomeView: View {
                 .frame(maxWidth: .infinity)
                 .accessibilityAddTraits(.isHeader)
 
-            MatchProgress(count: topic?.introducedWordCount ?? 0, total: topic?.wordCount ?? 0)
+            MatchProgress(count: topic?.correctQuestionCount ?? 0, total: topic?.questionCount ?? 0)
                 .opacity(topic == nil ? 0 : 1)
         }
         .padding(compact ? 16 : 24)
@@ -665,7 +674,7 @@ struct StudyHomeView: View {
                 content
             }
             .buttonStyle(.plain)
-            .disabled(isBusy)
+            .disabled(isBusy || (isSelected && isRefreshing))
             .accessibilityLabel(cardAction?.title ?? title)
             .accessibilityValue(isOpeningSession && isSelected ? "Çalışma açılıyor…" :
                                 isCompleted ? "\(progressDescription), Tamamlandı" : progressDescription)
@@ -725,6 +734,14 @@ struct StudyHomeView: View {
         }
     }
 
+    private func displayTopic(_ topic: StudyTopic) -> StudyTopic {
+        guard answerQueue.issue != .conflict, topic.id == lastClosedTopicID,
+              let projected = answerQueue.projectedTopic,
+              projected.id == topic.id, projected.correctQuestionCount >= topic.correctQuestionCount
+        else { return topic }
+        return projected
+    }
+
     private func homeTopic(for overview: StudyOverview) -> StudyTopic? {
         if let action = overview.nextAction, let id = action.sessionId,
            action.hasAnswers == false, answerQueue.hasPendingAnswers(for: id),
@@ -740,14 +757,18 @@ struct StudyHomeView: View {
     }
 
     private func refresh() async {
-        guard !isBusy, openedSession == nil else { return }
+        guard !isBusy, !isRefreshing, openedSession == nil else { return }
         isRefreshing = true
         actionError = nil
         defer { isRefreshing = false }
-        await loadOverview()
+        repeat {
+            refreshAfterSync = false
+            await loadOverview()
+        } while refreshAfterSync && openedSession == nil && !Task.isCancelled
     }
 
     private func loadOverview(openResumableSession: Bool = false) async {
+        let revision = navigationRevision
         do {
             var overview = try await client.studyOverview()
             try Task.checkCancellation()
@@ -788,9 +809,10 @@ struct StudyHomeView: View {
             } else {
                 previousHomeID = nil
             }
-            if previousHomeID != homeID || !selectedExists {
+            if !selectedExists || (previousHomeID != homeID && revision == navigationRevision) {
                 selectedID = homeID
             }
+            if !answerQueue.hasPendingAnswers && !refreshAfterSync { lastClosedTopicID = nil }
             state = .ready(overview)
         } catch APIError.accessRequired {
             if !Task.isCancelled { state = .accessRequired }
@@ -807,7 +829,7 @@ struct StudyHomeView: View {
     }
 
     private func openSession(replacing: Bool = false, openReview: Bool = true, _ request: @escaping () async throws -> StudySession) {
-        guard !isBusy else { return }
+        guard !isBusy, !isRefreshing else { return }
         if !replacing, answerQueue.issue == .conflict, !canSwitchWork() { return }
         isOpeningSession = true
         actionError = nil

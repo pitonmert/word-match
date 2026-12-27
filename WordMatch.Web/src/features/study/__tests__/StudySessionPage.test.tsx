@@ -30,7 +30,6 @@ import { ApiError } from "@/lib/api/client";
 import { reloadAt } from "@/lib/pageNavigation";
 import {
   playCorrectSound,
-  playShowAnswerSound,
   playWrongSound,
 } from "@/features/question-session/feedbackSounds";
 import { createTestQueryClient } from "@/test/createTestQueryClient";
@@ -153,7 +152,12 @@ describe("StudySessionPage", () => {
   it("shows topic progress for a retry before the next group", async () => {
     renderSession({
       ...activeSession,
-      topic: { ...topic, introducedWordCount: 6 },
+      topic: {
+        ...topic,
+        introducedWordCount: 6,
+        recognitionWordCount: 8,
+        writtenRecallWordCount: 7,
+      },
       firstRoundQuestionCount: 40,
       question: {
         ...activeSession.question!,
@@ -165,7 +169,7 @@ describe("StudySessionPage", () => {
     expect(await screen.findByText("Yeniden dene")).toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuetext",
-      "6 / 20 kelime",
+      "15 / 40 soru",
     );
   });
 
@@ -1040,58 +1044,36 @@ describe("StudySessionPage", () => {
     }
   });
 
-  it("shows an answer as Review and plays the shared reveal sound", async () => {
-    vi.mocked(answerStudyQuestion).mockResolvedValue(
-      makeAnswer("Review", completedSession, {
-        correctIndex: 1,
-        selectedIndex: null,
-      }),
-    );
-    const user = userEvent.setup();
+  it("offers no reveal action for multiple choice", () => {
     renderSession(activeSession);
-
-    await user.click(screen.getByRole("button", { name: "Cevabı göster" }));
-
-    expect(answerStudyQuestion).toHaveBeenCalledWith(
-      sessionId,
-      0,
-      1,
-      null,
-      null,
-    );
-    expect(playShowAnswerSound).toHaveBeenCalledOnce();
-    expect(await screen.findByText(/Cevap gösterildi\./)).toBeInTheDocument();
-    const revealedOption = screen.getByRole("button", { name: "kedi" });
-    expect(revealedOption).toHaveClass("bg-warning-subtle");
-    expect(revealedOption).not.toHaveClass("bg-success-subtle");
+    expect(
+      screen.queryByRole("button", { name: "Cevabı göster" }),
+    ).not.toBeInTheDocument();
   });
 
-  it.each([
-    { label: "Cevabı göster", selectedIndex: null },
-    { label: "köpek", selectedIndex: 0 },
-  ])(
+  it.each([{ label: "köpek", selectedIndex: 0 }])(
     "uses the first stationary mouse click on $label only to wake the cursor",
     async ({ label, selectedIndex }) => {
       vi.mocked(answerStudyQuestion).mockResolvedValue(
-        makeAnswer("Review", completedSession, {
+        makeAnswer("Wrong", completedSession, {
           correctIndex: 1,
-          selectedIndex: null,
+          selectedIndex: 0,
         }),
       );
       const user = userEvent.setup();
       renderSession(activeSession);
-      const reveal = screen.getByRole("button", { name: label });
+      const option = screen.getByRole("button", { name: label });
       await user.keyboard("{ArrowDown}");
       expect(screen.getByRole("main")).toHaveAttribute(
         "data-question-keyboard",
       );
-      await user.pointer({ target: reveal, keys: "[MouseLeft]" });
+      await user.pointer({ target: option, keys: "[MouseLeft]" });
       expect(answerStudyQuestion).not.toHaveBeenCalled();
       expect(screen.getByRole("main")).not.toHaveAttribute(
         "data-question-keyboard",
       );
       expect(screen.getByRole("main")).not.toHaveClass("cursor-none");
-      await user.pointer({ target: reveal, keys: "[MouseLeft]" });
+      await user.pointer({ target: option, keys: "[MouseLeft]" });
       expect(answerStudyQuestion).toHaveBeenCalledExactlyOnceWith(
         sessionId,
         0,
@@ -1104,9 +1086,9 @@ describe("StudySessionPage", () => {
 
   it("allows the first click after real mouse movement", async () => {
     vi.mocked(answerStudyQuestion).mockResolvedValue(
-      makeAnswer("Review", completedSession, {
+      makeAnswer("Wrong", completedSession, {
         correctIndex: 1,
-        selectedIndex: null,
+        selectedIndex: 0,
       }),
     );
     const user = userEvent.setup();
@@ -1122,36 +1104,36 @@ describe("StudySessionPage", () => {
     });
     fireEvent(window, move);
     await user.pointer({
-      target: screen.getByRole("button", { name: "Cevabı göster" }),
+      target: screen.getByRole("button", { name: "köpek" }),
       keys: "[MouseLeft]",
     });
     expect(answerStudyQuestion).toHaveBeenCalledExactlyOnceWith(
       sessionId,
       0,
       1,
-      null,
+      0,
       null,
     );
   });
 
   it("keeps touch and keyboard activation available while the cursor is hidden", async () => {
     vi.mocked(answerStudyQuestion).mockResolvedValue(
-      makeAnswer("Review", completedSession, {
+      makeAnswer("Wrong", completedSession, {
         correctIndex: 1,
-        selectedIndex: null,
+        selectedIndex: 0,
       }),
     );
     const user = userEvent.setup();
     renderSession(activeSession);
     await user.keyboard("{ArrowDown}");
-    const reveal = screen.getByRole("button", { name: "Cevabı göster" });
-    reveal.focus();
+    const option = screen.getByRole("button", { name: "köpek" });
+    option.focus();
     await user.keyboard("{Enter}");
     expect(answerStudyQuestion).toHaveBeenCalledExactlyOnceWith(
       sessionId,
       0,
       1,
-      null,
+      0,
       null,
     );
     cleanup();
@@ -1159,14 +1141,14 @@ describe("StudySessionPage", () => {
     renderSession(activeSession);
     await user.keyboard("{ArrowDown}");
     await user.pointer({
-      target: screen.getByRole("button", { name: "Cevabı göster" }),
+      target: screen.getByRole("button", { name: "köpek" }),
       keys: "[TouchA]",
     });
     expect(answerStudyQuestion).toHaveBeenCalledExactlyOnceWith(
       sessionId,
       0,
       1,
-      null,
+      0,
       null,
     );
   });

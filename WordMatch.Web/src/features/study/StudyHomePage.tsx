@@ -33,6 +33,7 @@ import {
   takeOverStudySession,
   type StudyLevel,
   type StudyTopic,
+  topicProgress,
 } from "@/features/study/api/study";
 import { getTopicLabel } from "@/lib/displayLabels";
 import { cn } from "@/lib/utils";
@@ -194,7 +195,7 @@ export default function StudyHomePage() {
                     <div className="type-label flex w-full justify-between text-muted-foreground">
                       <span>{actionTopic.level}</span>
                       <span className="tabular-nums">
-                        %{topicPercentage(actionTopic)}
+                        %{topicProgress(actionTopic).percentage}
                       </span>
                     </div>
                     <h1 className="type-page-title">
@@ -438,7 +439,7 @@ function TopicSelection({
                               topic={topic}
                             />
                             <p className="type-helper text-center text-muted-foreground tabular-nums">
-                              {formatTopicCompletion(topic)}
+                              {topicProgress(topic).label}
                             </p>
                           </div>
                         </button>
@@ -453,12 +454,6 @@ function TopicSelection({
       </ScrollArea>
     </section>
   );
-}
-
-function topicPercentage(topic: StudyTopic) {
-  return topic.wordCount === 0
-    ? 0
-    : Math.floor((topic.introducedWordCount * 100) / topic.wordCount);
 }
 
 function TopicNavigation({
@@ -531,15 +526,15 @@ function TopicProgressBar({
   showTestIds?: boolean;
   topic: StudyTopic;
 }) {
-  const completedPercentage = topicPercentage(topic);
+  const { count, total, percentage, label } = topicProgress(topic);
 
   return (
     <div
       aria-label={ariaLabel}
-      aria-valuemax={topic.wordCount}
+      aria-valuemax={total}
       aria-valuemin={0}
-      aria-valuenow={topic.introducedWordCount}
-      aria-valuetext={`Yüzde ${completedPercentage}, ${formatTopicCompletion(topic)}.`}
+      aria-valuenow={count}
+      aria-valuetext={`Yüzde ${percentage}, ${label}.`}
       className="h-1.5 overflow-hidden rounded-full bg-muted"
       role="progressbar"
     >
@@ -547,14 +542,10 @@ function TopicProgressBar({
         aria-hidden="true"
         className="h-full bg-primary transition-[width] duration-300"
         data-testid={showTestIds ? "completion-progress" : undefined}
-        style={{ width: `${completedPercentage}%` }}
+        style={{ width: `${percentage}%` }}
       />
     </div>
   );
-}
-
-function formatTopicCompletion(topic: StudyTopic) {
-  return `${topic.introducedWordCount} / ${topic.wordCount} kelime`;
 }
 
 // Must match StudyService.SessionOwnedByAnotherDeviceCode on the API — a stable

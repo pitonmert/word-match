@@ -21,10 +21,20 @@ const studyTopicSchema = z.object({
   topic: z.string(),
   introducedWordCount: z.number().int().nonnegative(),
   recognitionWordCount: z.number().int().nonnegative(),
+  writtenRecallWordCount: z.number().int().nonnegative().optional(),
   wordCount: z.number().int().nonnegative(),
   isCompleted: z.boolean(),
 });
 export type StudyTopic = z.infer<typeof studyTopicSchema>;
+
+export function topicProgress(topic: StudyTopic) {
+  const total = topic.wordCount * 2;
+  const count =
+    topic.recognitionWordCount +
+    (topic.writtenRecallWordCount ?? topic.introducedWordCount);
+  const percentage = total === 0 ? 0 : Math.floor((count * 100) / total);
+  return { count, total, percentage, label: `${count} / ${total} soru` };
+}
 
 const studyNextActionSchema = z.object({
   kind: z.enum(["Resume", "StartTopic", "Unavailable"]),

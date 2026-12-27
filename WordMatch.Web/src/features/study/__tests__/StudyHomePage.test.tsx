@@ -19,6 +19,7 @@ import {
   fetchStudySession,
   startStudySession,
   takeOverStudySession,
+  topicProgress,
   type StudyOverview,
   type StudySession,
 } from "@/features/study/api/study";
@@ -44,9 +45,34 @@ const currentTopic = {
   topic: "Animals",
   introducedWordCount: 3,
   recognitionWordCount: 5,
+  writtenRecallWordCount: 4,
   wordCount: 11,
   isCompleted: false,
 };
+
+it.each([
+  [0, 0, 0, 0],
+  [10, 5, 0, 25],
+  [10, 5, 3, 40],
+  [10, 0, 1, 5],
+  [10, 10, 10, 100],
+])(
+  "counts both question types for %i words with %i choices and %i written answers",
+  (wordCount, recognitionWordCount, writtenRecallWordCount, percentage) => {
+    expect(
+      topicProgress({
+        ...currentTopic,
+        wordCount,
+        recognitionWordCount,
+        writtenRecallWordCount,
+        introducedWordCount: Math.min(
+          recognitionWordCount,
+          writtenRecallWordCount,
+        ),
+      }).percentage,
+    ).toBe(percentage);
+  },
+);
 
 const overview: StudyOverview = {
   curriculumTopic: currentTopic,
@@ -147,19 +173,19 @@ describe("StudyHomePage", () => {
     ).toBeInTheDocument();
     expect(screen.getByText("A1")).toBeInTheDocument();
     expect(screen.queryByText("Sıradaki konu")).not.toBeInTheDocument();
-    expect(screen.getByText("%27")).toBeInTheDocument();
+    expect(screen.getByText("%40")).toBeInTheDocument();
     expect(screen.queryByText("İlerleme")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Başla" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Tüm Konular" })).toBeEnabled();
   });
 
-  it("shows percentage and preserves the accessible word count", async () => {
+  it("shows percentage and preserves the accessible question count", async () => {
     vi.mocked(fetchStudyOverview).mockResolvedValue(overview);
     renderHome();
 
     await screen.findByRole("heading", { name: "Hayvanlar" });
     expect(screen.getByTestId("completion-progress")).toHaveStyle({
-      width: "27%",
+      width: "40%",
     });
     expect(
       screen.queryByTestId("recognition-progress"),
@@ -169,7 +195,7 @@ describe("StudyHomePage", () => {
     ).not.toBeInTheDocument();
     expect(screen.getByRole("progressbar")).toHaveAttribute(
       "aria-valuetext",
-      "Yüzde 27, 3 / 11 kelime.",
+      "Yüzde 40, 9 / 22 soru.",
     );
   });
 
@@ -276,9 +302,9 @@ describe("StudyHomePage", () => {
         .map((item) => item.textContent?.replace(/\s+/g, " ").trim())
         .filter(Boolean),
     ).toEqual([
-      "Teknoloji ve Medya4 / 4 kelime",
-      "Hayvanlar3 / 11 kelime",
-      "Renkler0 / 10 kelime",
+      "Teknoloji ve Medya8 / 8 soru",
+      "Hayvanlar9 / 22 soru",
+      "Renkler0 / 20 soru",
     ]);
 
     await user.click(

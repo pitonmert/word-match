@@ -36,10 +36,7 @@ import {
   playShowAnswerSound,
   playWrongSound,
 } from "@/features/question-session/feedbackSounds";
-import {
-  questionFlowButtonClassName,
-  questionRevealButtonClassName,
-} from "@/features/question-session/styles";
+import { questionFlowButtonClassName } from "@/features/question-session/styles";
 import type {
   QuestionResultCategory,
   QuestionResultRecord,
@@ -50,6 +47,7 @@ import {
   studyOverviewQueryKey,
   type StudyQuestion,
   type StudySession,
+  topicProgress,
   reportStudyQuestion,
   type QuestionReport,
 } from "@/features/study/api/study";
@@ -141,6 +139,9 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
     study.phase === "answering";
   const firstRound = session.firstRoundQuestionCount;
   const grouped = question.groupIndex != null;
+  const progress = displaySession.topic
+    ? topicProgress(displaySession.topic)
+    : null;
   const inRetry =
     question.isRetry ??
     (firstRound !== undefined && question.position >= firstRound);
@@ -504,12 +505,12 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
       }
       contentClassName={isBrowsingResults ? "p-0" : "px-6 pt-1.5 pb-2"}
       footer={
-        grouped && displaySession.topic ? (
+        grouped && progress ? (
           <div className="grid gap-2 px-6 py-3.5">
             <QuestionSessionProgress
-              answeredCount={displaySession.topic.introducedWordCount}
-              totalCount={displaySession.topic.wordCount}
-              valueText={`${displaySession.topic.introducedWordCount} / ${displaySession.topic.wordCount} kelime`}
+              answeredCount={progress.count}
+              totalCount={progress.total}
+              valueText={progress.label}
               fillClassName={inRetry ? "bg-warning" : "bg-muted-foreground"}
             />
           </div>
@@ -703,17 +704,7 @@ function StudyQuestionCard({ study }: { study: StudyState }) {
                 >
                   {nextLabel}
                 </Button>
-              ) : (
-                <Button
-                  className={questionRevealButtonClassName}
-                  disabled={isSubmitting}
-                  type="button"
-                  variant="outline"
-                  onClick={showAnswer}
-                >
-                  {isSubmitting ? "Kaydediliyor..." : "Cevabı göster"}
-                </Button>
-              )}
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -1021,31 +1012,26 @@ function CompletionTopicProgress({
 }: {
   topic: NonNullable<StudySession["topic"]>;
 }) {
-  const progress =
-    topic.wordCount === 0
-      ? 0
-      : Math.round((topic.introducedWordCount / topic.wordCount) * 100);
+  const { count, total, percentage, label } = topicProgress(topic);
 
   return (
     <section aria-label="Konu ilerlemesi" className="grid w-full gap-2">
       <div className="flex items-baseline justify-between gap-2">
         <p className="type-label text-foreground">Konu ilerlemesi</p>
-        <p className="type-helper tabular-nums">
-          {topic.introducedWordCount} / {topic.wordCount} kelime
-        </p>
+        <p className="type-helper tabular-nums">{label}</p>
       </div>
       <div
-        aria-valuemax={topic.wordCount}
+        aria-valuemax={total}
         aria-valuemin={0}
-        aria-valuenow={topic.introducedWordCount}
-        aria-valuetext={`${topic.introducedWordCount} / ${topic.wordCount} kelime`}
+        aria-valuenow={count}
+        aria-valuetext={label}
         className="h-1.5 overflow-hidden rounded-full bg-muted"
         role="progressbar"
       >
         <div
           aria-hidden="true"
           className="h-full rounded-full bg-primary transition-[width] duration-300"
-          style={{ width: `${progress}%` }}
+          style={{ width: `${percentage}%` }}
         />
       </div>
     </section>

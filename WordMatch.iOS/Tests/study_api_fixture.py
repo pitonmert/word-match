@@ -4,7 +4,7 @@ import json
 from copy import deepcopy
 from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from time import time
+from time import sleep, time
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -48,7 +48,7 @@ class StudyFixture:
         self.review_availability = None
         self.suspended = {}
         self.last_topic = self.topic
-        self.answers_offline = scenario in ("queued", "end-retry")
+        self.answers_offline = scenario in ("queued", "end-retry", "group-progress")
         self.last_receipt = None
         self.reports = {}
         self.foreign = scenario == "takeover"
@@ -63,6 +63,8 @@ class StudyFixture:
         self.results = []
         if mode == "Review" or self.scenario in ("retry", "takeover"):
             self.questions = [WRITTEN]
+        elif self.scenario == "group-progress":
+            self.questions = [CHOICE, ("dog", "köpek", ["köpek", "kedi"]), ("kedi", "cat", []), ("köpek", "dog", [])]
         elif self.scenario == "mixed":
             self.questions = [CHOICE, ("kedi", "cat", []), ("dog", "köpek", ["köpek", "kedi"])]
         elif self.scenario == "consecutive-writing":
@@ -84,6 +86,8 @@ class StudyFixture:
             self.questions = [CHOICE, WRITTEN]
         self.first_round_count = len(self.questions)
         self.word_ids = [1, 1, 2] if self.scenario == "mixed" and mode == "Topic" else list(range(1, len(self.questions) + 1))
+        if self.scenario == "group-progress" and mode == "Topic":
+            self.word_ids = [1, 2, 1, 2]
         self.introductions = [True, True, False] if self.scenario == "mixed" and mode == "Topic" else [mode != "Review"] * len(self.questions)
 
     def switch(self, mode, topic=None):
@@ -122,6 +126,8 @@ class StudyFixture:
         elif self.next_work == "Topic":
             action = {"kind": "StartTopic", "sessionId": None, "topic": self.topic if self.scenario == "late-topic" else TOPIC}
         topics = [TOPIC]
+        if self.scenario == "group-progress":
+            topics = [self.topic, NEXT_TOPIC]
         if self.scenario in ("topics", "empty-topic", "card-layout", "late-topic"):
             topics += [NEXT_TOPIC, THIRD_TOPIC]
         if self.scenario == "card-layout":
@@ -150,6 +156,8 @@ class StudyFixture:
             "kind": "MultipleChoice" if options else "Written",
             "prompt": prompt, "options": options, "isIntroduction": self.introductions[index],
         }
+        if self.scenario == "group-progress":
+            question.update(groupIndex=0, isRetry=index >= self.first_round_count)
         return question, correct
 
     def snapshot(self):
@@ -167,9 +175,9 @@ class StudyFixture:
                         "reviewQuestionCount": int(self.completed and self.scenario in ("study", "separate") and self.mode == "Topic"),
                         "canContinueTopic": self.completed and self.scenario in ("takeover", "offline-results", "queued", "separate") and self.mode == "Topic"},
         }
-        if not self.queued_review and self.scenario in ("end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
+        if not self.queued_review and self.scenario in ("group-progress", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             session["firstRoundQuestionCount"] = self.first_round_count
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "written-alternatives", "mixed", "review-retry", "separate"):
+        if self.scenario in ("group-progress", "queued", "end-retry", "end-retry-correct", "written-alternatives", "mixed", "review-retry", "separate"):
             session["revision"] = str(len(self.results))
             session["questionPackage"] = []
             for index in range(len(self.results), len(self.questions)):
@@ -183,7 +191,7 @@ class StudyFixture:
         return session
 
     def answer(self, payload):
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
+        if self.scenario in ("group-progress", "queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             if self.answers_offline:
                 return 503, {}
             if self.last_receipt and payload == self.last_receipt[0]:
@@ -206,7 +214,13 @@ class StudyFixture:
         outcome = "Review" if selected is None else "Correct" if matches else "Wrong"
         self.results.append({"wordId": question["wordId"], "dimension": question["dimension"], "prompt": question["prompt"],
                              "correctAnswer": correct, "selectedAnswer": selected, "outcome": outcome, "isIntroduction": question["isIntroduction"]})
-        if not self.queued_review and self.scenario in ("end-retry", "end-retry-correct", "mixed", "review-retry", "separate") and outcome != "Correct":
+        if self.scenario == "group-progress":
+            correct_pairs = {(item["wordId"], item["dimension"]) for item in self.results if item["outcome"] == "Correct"}
+            choices = {word for word, dimension in correct_pairs if dimension == "WrittenRecognition"}
+            written = {word for word, dimension in correct_pairs if dimension == "WrittenRecall"}
+            self.topic = {**self.topic, "recognitionWordCount": len(choices),
+                          "writtenRecallWordCount": len(written), "introducedWordCount": len(choices & written)}
+        if not self.queued_review and self.scenario in ("group-progress", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate") and outcome != "Correct":
             self.questions.append(self.questions[question["position"]])
             self.word_ids.append(question["wordId"])
             self.introductions.append(question["isIntroduction"])
@@ -218,7 +232,7 @@ class StudyFixture:
         receipt = {"outcome": outcome, "selectedIndex": index, "writtenAnswer": written,
                    "correctAnswer": correct, "correctIndex": question["options"].index(correct) if question["options"] else None,
                    "isComplete": self.completed, "session": self.snapshot()}
-        if self.scenario in ("queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
+        if self.scenario in ("group-progress", "queued", "end-retry", "end-retry-correct", "mixed", "review-retry", "separate"):
             if self.scenario == "queued":
                 receipt["session"].pop("questionPackage")
             self.last_receipt = (payload, receipt)
@@ -275,6 +289,8 @@ class Handler(BaseHTTPRequestHandler):
                  "level": "A2", "topic": "Actions", "pastSimple": "went", "pastParticiple": "gone"},
             ])
         elif self.route == "/api/study":
+            if fixture.scenario == "group-progress" and fixture.mode and fixture.answers_offline:
+                sleep(5)
             if fixture.unavailable:
                 self.reply(503)
             else:

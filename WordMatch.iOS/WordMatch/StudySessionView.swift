@@ -269,9 +269,9 @@ struct StudySessionView: View {
         let isReview = !isRetry && (model.session.mode == .review || model.displayedQuestion?.isIntroduction == false)
         let tint = isRetry ? MatchTheme.warning : isReview ? MatchTheme.reinforcement : MatchTheme.muted
         let grouped = model.displayedQuestion?.groupIndex != nil
-        let total = grouped ? (model.session.topic?.wordCount ?? 0)
+        let total = grouped ? (model.session.topic?.questionCount ?? 0)
             : isRetry ? max(0, progress.totalCount - firstRoundTotal) : firstRoundTotal
-        let answered = grouped ? (model.session.topic?.introducedWordCount ?? 0)
+        let answered = grouped ? (model.session.topic?.correctQuestionCount ?? 0)
             : isRetry ? max(0, progress.answeredCount - firstRoundTotal) : min(progress.answeredCount, firstRoundTotal)
         let stage = isRetry ? "Yeniden dene" : isReview ? "Pekiştirme" : "Pratik"
         return HStack(spacing: 12) {
@@ -297,7 +297,7 @@ struct StudySessionView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.75)
                     .accessibilityIdentifier(isRetry ? "study.retry.remaining" : "study.stage")
-                    .accessibilityValue(grouped ? "\(answered) / \(total) kelime" : "\(total) sorudan \(answered) tanesi cevaplandı")
+                    .accessibilityValue(grouped ? "\(answered) / \(total) soru" : "\(total) sorudan \(answered) tanesi cevaplandı")
 
                 MatchProgress(count: answered, total: total, tint: tint)
 
@@ -588,11 +588,8 @@ struct StudySessionView: View {
             .accessibilityLabel(Text(model.feedback == nil || automaticAdvanceKey != nil ? "Cevabı gönder" : feedbackActionTitle))
             .accessibilityValue(model.operationInProgress ? Text("Çalışma güncelleniyor…") : Text(""))
             .disabled(model.isBlocked || automaticAdvanceKey != nil || (model.feedback == nil && model.trimmedDraft.isEmpty))
-        } else if let question = model.displayedQuestion {
+        } else if model.displayedQuestion != nil {
             ZStack {
-                revealButton(question)
-                    .visibleInLayout(!model.operationInProgress && (model.feedback == nil || automaticAdvanceKey != nil))
-                    .disabled(model.needsSync)
                 if automaticAdvanceKey == nil && (model.operationInProgress || model.feedback != nil) {
                     Button(action: model.advance) {
                         feedbackButtonLabel

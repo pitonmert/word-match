@@ -100,6 +100,11 @@ final class StudyAnswerQueue {
         }
     }
 
+    var projectedTopic: StudyTopic? {
+        guard let id = checkpoint?.confirmed.id else { return nil }
+        return projectedSession(for: id)?.topic
+    }
+
     func projectedSession(for id: UUID) -> StudySession? {
         guard let checkpoint, checkpoint.confirmed.id == id else { return nil }
         let confirmed = checkpoint.confirmed
@@ -115,12 +120,17 @@ final class StudyAnswerQueue {
         let completed = next == nil && !grouped
         var topic = confirmed.topic
         if grouped, let original = confirmed.topic {
+            let correct = pending.filter { $0.result.outcome == .correct && $0.question.isIntroduction != false }
+            let recognition = Set(correct.filter { $0.question.dimension == .writtenRecognition }.map { $0.question.wordId })
+            let recall = Set(correct.filter { $0.question.dimension == .writtenRecall }.map { $0.question.wordId })
             let outstanding = Set(remaining.map { $0.question.wordId })
             let newlyCompleted = Set(pending.map { $0.question.wordId }).subtracting(outstanding)
             topic = StudyTopic(
                 id: original.id, isCompleted: false, level: original.level, topic: original.topic,
                 introducedWordCount: min(original.wordCount, original.introducedWordCount + newlyCompleted.count),
-                recognitionWordCount: original.recognitionWordCount, wordCount: original.wordCount
+                recognitionWordCount: min(original.wordCount, original.recognitionWordCount + recognition.count),
+                writtenRecallWordCount: min(original.wordCount, (original.writtenRecallWordCount ?? original.introducedWordCount) + recall.count),
+                wordCount: original.wordCount
             )
         }
         return StudySession(

@@ -190,7 +190,7 @@ final class StudyFlowTests: XCTestCase {
 
         let completed = app.descendants(matching: .any)["study.topic.4"]
         XCTAssertTrue((completed.value as? String)?.contains("Tamamlandı") == true)
-        XCTAssertTrue((completed.value as? String)?.contains("A1, yüzde 100, 2 / 2 kelime") == true)
+        XCTAssertTrue((completed.value as? String)?.contains("A1, yüzde 100, 4 / 4 soru") == true)
         XCTAssertFalse(app.staticTexts["Tamamlandı"].exists)
     }
 
@@ -280,13 +280,8 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["study.results.Correct"].exists)
         XCTAssertFalse(app.buttons["Şimdi yazamam"].exists)
         let reveal = app.buttons["Cevabı göster"]
-        XCTAssertTrue(reveal.isHittable)
+        XCTAssertFalse(reveal.exists)
         let choiceFrame = app.buttons["study.option.0"].frame
-        let margin = app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(CGVector(dx: 36, dy: reveal.frame.midY))
-        XCTAssertLessThan(margin.screenPoint.x, reveal.frame.minX)
-        margin.tap()
-        XCTAssertTrue(app.buttons["study.option.0"].isHittable)
         tap("study.report", in: app)
         let beforeAnswer = try await counts()
         XCTAssertEqual(beforeAnswer.antiforgeryRequests, 2)
@@ -353,6 +348,30 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertEqual(state.releases, 2)
         XCTAssertEqual(state.antiforgeryRequests, beforeAnswer.antiforgeryRequests)
         XCTAssertEqual(state.antiforgeryRejections, 0)
+    }
+
+    @MainActor
+    func testCloseShowsPendingProgressAndAllowsNavigationDuringRefresh() async throws {
+        let app = try await signIn(scenario: "group-progress")
+        tap("Başla", in: app)
+        XCTAssertFalse(app.buttons["Cevabı göster"].exists)
+        tap("study.option.0", in: app)
+        XCTAssertTrue(app.staticTexts["dog"].waitForExistence(timeout: 5))
+        tap("Kapat", in: app)
+        let card = app.buttons["study.topic.1"]
+        XCTAssertTrue(card.waitForExistence(timeout: 3))
+        XCTAssertTrue((card.value as? String)?.contains("yüzde 25, 1 / 4 soru") == true)
+        XCTAssertTrue(app.buttons["Tüm konular"].isEnabled)
+        app.scrollViews["study.topics"].swipeLeft()
+        let next = app.buttons["study.topic.2"]
+        XCTAssertTrue(next.waitForExistence(timeout: 3))
+        _ = try await fixture("reconnect", method: "POST")
+        XCTAssertTrue(next.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        let synced = try await counts()
+        XCTAssertEqual(synced.answers, 1)
+        tap("Kaldığın yere dön", in: app)
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue((card.value as? String)?.contains("yüzde 25, 1 / 4 soru") == true)
     }
 
     @MainActor
@@ -1089,7 +1108,7 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertFalse(app.staticTexts["Kaldığın yer"].exists)
 
         tap("Devam et", in: app)
-        tap("Cevabı göster", in: app)
+        tap("study.option.1", in: app)
         XCTAssertTrue(app.buttons["Bitir"].waitForExistence(timeout: 8))
         XCUIDevice.shared.press(.home)
         _ = app.wait(for: .runningBackgroundSuspended, timeout: 5)
@@ -1116,10 +1135,10 @@ final class StudyFlowTests: XCTestCase {
         XCTAssertFalse(app.buttons["study.option.0"].exists)
         tap("Devam et", in: app)
         XCTAssertTrue(app.staticTexts["cat"].waitForExistence(timeout: 8))
-        tap("Cevabı göster", in: app)
+        tap("study.option.1", in: app)
         let shown = app.descendants(matching: .any)["study.optionResult.0"]
         XCTAssertTrue(shown.waitForExistence(timeout: 8))
-        XCTAssertEqual(shown.value as? String, "Cevap gösterildi")
+        XCTAssertEqual(shown.value as? String, "Doğru")
         XCTAssertTrue(app.buttons["Bitir"].waitForExistence(timeout: 8))
 
         XCUIDevice.shared.press(.home)

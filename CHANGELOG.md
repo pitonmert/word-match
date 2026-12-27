@@ -33,6 +33,14 @@ kullanır.
 
 ## [Unreleased]
 
+## [v0.8.1](https://github.com/pitonmert/word-match/releases/tag/v0.8.1) - 2026-12-27
+
+### Changed
+
+- Offer answer reveal only on written questions.
+- Count each correctly answered question type once in topic progress.
+- Show pending progress on iPhone and keep topic navigation available during refresh.
+
 ## [v0.8.0](https://github.com/pitonmert/word-match/releases/tag/v0.8.0) - 2026-12-26
 
 ### Changed
